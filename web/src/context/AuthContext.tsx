@@ -5,24 +5,34 @@ import {
   useEffect,
   useState,
 } from 'react';
-
 import type { PropsWithChildren } from 'react';
-
-import type { Session, User } from '@supabase/supabase-js';
-
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithCustomToken,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut as firebaseSignOut,
+  type User as FirebaseUser,
+} from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
-
-import { supabase } from '../lib/supabase';
-
+import { isFirebaseConfigured, WEB_APP_URL } from '../config/firebase';
+import { auth, googleProvider } from '../lib/firebase';
+import { apiFetch } from '../lib/api';
 import { getMyProfile, type Profile } from '../services/profileService';
+
+export type AuthUser = {
+  id: string;
+  email: string | null;
+};
 
 type AuthResult = { error: string | null };
 
 type AuthContextValue = {
-  user: User | null;
-  session: Session | null;
+  user: AuthUser | null;
   initializing: boolean;
   profile: Profile | null;
   isAdmin: boolean;
@@ -35,53 +45,43 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+function mapUser(u: FirebaseUser | null): AuthUser | null {
+  if (!u) return null;
+  return { id: u.uid, email: u.email ?? null };
+}
+
 export function AuthProvider({ children }: PropsWithChildren) {
-
-  const [session, setSession] = useState<Session | null>(null);
-
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [initializing, setInitializing] = useState(true);
-
   const [profile, setProfile] = useState<Profile | null>(null);
-
   const [profileLoading, setProfileLoading] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
+    if (!isFirebaseConfigured || !auth) {
+      setInitializing(false);
+      return;
+    }
+
+    const unsubscribe = onAuthStateChanged(auth, fbUser => {
+      setUser(mapUser(fbUser));
       setInitializing(false);
     });
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, newSession) => {
-      setSession(newSession);
-    });
-    return () => sub.subscription.unsubscribe();
+    return () => unsubscribe();
   }, []);
 
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
+    if (!Capacitor.isNativePlatform() || !isFirebaseConfigured || !auth) return;
 
     const handleAppUrl = async ({ url }: { url: string }) => {
       await Browser.close().catch(() => {});
-
-      if (url.includes('code=')) {
-        const raw = url.split('?')[1] || url.split('#')[1] || '';
-        const params = new URLSearchParams(raw);
-        const code = params.get('code');
-        if (code) {
-          await supabase.auth.exchangeCodeForSession(code).catch(err => {
-            console.error('OAuth code exchange failed:', err);
-          });
-        }
-      } else if (url.includes('access_token=') || url.includes('refresh_token=')) {
-        const hash = url.split('#')[1] || url.split('?')[1] || '';
-        const params = new URLSearchParams(hash);
-        const access_token = params.get('access_token');
-        const refresh_token = params.get('refresh_token');
-        if (access_token && refresh_token) {
-          await supabase.auth.setSession({ access_token, refresh_token }).catch(err => {
-            console.error('OAuth set session failed:', err);
-          });
-        }
+      const query = url.split('?')[1] || url.split('#')[1] || '';
+      const params = new URLSearchParams(query);
+      const token = params.get('token');
+      if (token) {
+        await signInWithCustomToken(auth, token).catch(err => {
+          console.error('Mobile custom token sign-in failed:', err);
+        });
       }
     };
 
@@ -96,8 +96,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   }, []);
 
   useEffect(() => {
-
-    const userId = session?.user?.id;
+    const userId = user?.id;
     if (!userId) {
       setProfile(null);
       return;
@@ -105,52 +104,53 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
     let active = true;
     setProfileLoading(true);
-    getMyProfile(userId)
-      .then(p => {
+
+    async function loadOrBootstrap() {
+      try {
+        const res = await apiFetch<{ profile: Profile }>('/api/auth/bootstrap', {
+          method: 'POST',
+        });
         if (active) {
-          if (!p) {
-            supabase.auth.signOut();
-            setSession(null);
+          setProfile(res.profile ?? null);
+        }
+      } catch {
+        const existing = await getMyProfile(userId!).catch(() => null);
+        if (active) {
+          if (!existing) {
+            await firebaseSignOut(auth).catch(() => {});
+            setUser(null);
             setProfile(null);
           } else {
-            setProfile(p);
+            setProfile(existing);
           }
         }
-      })
-      .catch(() => {
-        if (active) {
-          supabase.auth.signOut();
-          setSession(null);
-          setProfile(null);
-        }
-      })
-      .finally(() => {
+      } finally {
         if (active) setProfileLoading(false);
-      });
+      }
+    }
+
+    loadOrBootstrap();
+
     return () => {
       active = false;
     };
-  }, [session?.user?.id]);
+  }, [user?.id]);
 
   useEffect(() => {
-
-    const userId = session?.user?.id;
-    if (!userId) return;
+    const userId = user?.id;
+    if (!userId || !auth) return;
 
     let failCount = 0;
-
     const MAX_FAILS = 3;
 
     const heartbeat = setInterval(async () => {
       try {
-
         const p = await getMyProfile(userId);
         if (!p) {
           failCount++;
           if (failCount >= MAX_FAILS) {
-            console.warn('Account deleted by Admin. Logging out...');
-            await supabase.auth.signOut();
-            setSession(null);
+            await firebaseSignOut(auth).catch(() => {});
+            setUser(null);
             setProfile(null);
           }
         } else {
@@ -159,74 +159,75 @@ export function AuthProvider({ children }: PropsWithChildren) {
       } catch {
         failCount++;
         if (failCount >= MAX_FAILS) {
-          console.warn('Profile check failed repeatedly. Logging out...');
-          await supabase.auth.signOut();
-          setSession(null);
+          await firebaseSignOut(auth).catch(() => {});
+          setUser(null);
           setProfile(null);
         }
       }
-    }, 4000);
+    }, 6000);
+
     return () => clearInterval(heartbeat);
-  }, [session?.user?.id]);
+  }, [user?.id]);
 
   const signUp = useCallback(
     async (email: string, password: string): Promise<AuthResult> => {
-
-      const { error } = await supabase.auth.signUp({
-        email: email.trim(),
-        password,
-      });
-      return { error: error?.message ?? null };
+      try {
+        await createUserWithEmailAndPassword(auth, email.trim(), password);
+        return { error: null };
+      } catch (e: any) {
+        return { error: e?.message ?? 'Could not create account.' };
+      }
     },
     [],
   );
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<AuthResult> => {
-
-      const { error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      return { error: error?.message ?? null };
+      try {
+        await signInWithEmailAndPassword(auth, email.trim(), password);
+        return { error: null };
+      } catch (e: any) {
+        return { error: e?.message ?? 'Invalid email or password.' };
+      }
     },
     [],
   );
 
   const signInWithGoogle = useCallback(async (): Promise<AuthResult> => {
-    if (Capacitor.isNativePlatform()) {
-      const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: 'com.billingapp.app://login-callback',
-          skipBrowserRedirect: true,
-        },
-      });
-      if (error) return { error: error.message };
-      if (data?.url) {
-        await Browser.open({ url: data.url, windowName: '_self' });
+    try {
+      if (Capacitor.isNativePlatform()) {
+        await Browser.open({
+          url: `${WEB_APP_URL}/mobile-auth`,
+          windowName: '_self',
+        });
+        return { error: null };
+      }
+
+      try {
+        await signInWithPopup(auth, googleProvider);
+      } catch (popupErr: any) {
+        if (popupErr?.code === 'auth/popup-blocked') {
+          await signInWithRedirect(auth, googleProvider);
+        } else {
+          throw popupErr;
+        }
       }
       return { error: null };
-    } else {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: `${window.location.origin}/`,
-        },
-      });
-      return { error: error?.message ?? null };
+    } catch (e: any) {
+      return { error: e?.message ?? 'Google sign-in failed.' };
     }
   }, []);
 
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
-    setSession(null);
+    if (auth) {
+      await firebaseSignOut(auth);
+    }
+    setUser(null);
     setProfile(null);
   }, []);
 
   const value: AuthContextValue = {
-    user: session?.user ?? null,
-    session,
+    user,
     initializing,
     profile,
     isAdmin: profile?.role === 'admin',
@@ -236,11 +237,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
     signInWithGoogle,
     signOut,
   };
+
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {
-
   const ctx = useContext(AuthContext);
   if (!ctx) {
     throw new Error('useAuth must be used inside an <AuthProvider>');

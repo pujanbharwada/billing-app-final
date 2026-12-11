@@ -1,9 +1,6 @@
 import { useEffect, useState } from 'react';
-
 import { useParams } from 'react-router-dom';
-
-import { supabase } from '../lib/supabase';
-
+import { apiFetch } from '../lib/api';
 import type { Item, Settings } from '../types/models';
 
 import { formatCurrency } from '../utils/format';
@@ -56,22 +53,13 @@ export function PublicStorePage() {
     async function loadStoreData() {
       setLoading(true);
       try {
-        // Fetch shop settings (store name, logo, address, phone)
-
-        const { data: setRes } = await supabase
-          .from('settings')
-          .select('*')
-          .eq('user_id', userId)
-          .maybeSingle();
-        if (setRes) setShopSettings(setRes as Settings);
-        // Fetch shop items catalog
-
-        const { data: itemRes } = await supabase
-          .from('items')
-          .select('*')
-          .eq('user_id', userId)
-          .order('item_name', { ascending: true });
-        if (itemRes) setItemList(itemRes as Item[]);
+        const res = await apiFetch<{ settings: Settings | null; items: Item[] }>(
+          `/api/store/${userId}`,
+          {},
+          false,
+        );
+        if (res.settings) setShopSettings(res.settings);
+        if (res.items) setItemList(res.items);
       } catch (e) {
         console.error('Error loading store data:', e);
       } finally {

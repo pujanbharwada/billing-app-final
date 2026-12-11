@@ -1,4 +1,17 @@
-import { supabase } from '../lib/supabase';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  runTransaction,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { db, getCurrentUid } from '../lib/firebase';
+import { apiFetch } from '../lib/api';
+import type { Bill, BillItem, Item } from '../types/models';
 
 export type OnlineOrder = {
   id: string;
@@ -20,14 +33,6 @@ export type OnlineOrder = {
   created_at: string;
 };
 
-function generateOrderNumber(): string {
-
-  const ts = Date.now().toString(36).toUpperCase();
-
-  const rand = Math.random().toString(36).slice(2, 5).toUpperCase();
-  return `ORD-${ts}-${rand}`;
-}
-
 export async function createOnlineOrder(orderData: {
   userId: string;
   customerName: string;
@@ -42,106 +47,58 @@ export async function createOnlineOrder(orderData: {
   }>;
   totalAmount: number;
 }): Promise<OnlineOrder> {
-
-  const orderNumber = generateOrderNumber();
-
-  const now = new Date().toISOString();
-
-  const formattedItems = orderData.items.map(it => ({
-    item_id: it.item_id || null,
-    item_name: it.item_name,
-    qty: Number(it.qty) || 1,
-    rate: Number(it.rate) || 0,
-    total: Number(it.total) || (Number(it.rate) || 0) * (Number(it.qty) || 1),
-  }));
-
-  const { data: billRes, error: billErr } = await supabase
-    .from('bills')
-    .insert({
-      user_id: orderData.userId,
-      customer_name: orderData.customerName,
-      bill_number: orderNumber,
-      total_amount: orderData.totalAmount,
-      created_at: now,
-      extra: {
-        is_online_order: true,
-        order_status: 'pending',
-        customer_phone: orderData.customerPhone || '',
-        patient_address: orderData.customerAddress || '',
-        order_items: formattedItems,
-      },
-    })
-    .select()
-    .single();
-  if (billErr) {
-    throw new Error('Database Error: ' + billErr.message);
-  }
-
-  const billId = billRes.id;
-  if (formattedItems.length > 0) {
-
-    const itemRows = formattedItems.map(it => ({
-      bill_id: billId,
-      item_id: it.item_id,
-      item_name: it.item_name,
-      qty: it.qty,
-      rate: it.rate,
-      total: it.total,
-      discount: 0,
-    }));
-
-    const { error: itemErr } = await supabase.from('bill_items').insert(itemRows);
-    if (itemErr) {
-      console.error('Warning: bill_items insert error:', itemErr);
-    }
-  }
-  return {
-    id: billId,
-    order_number: orderNumber,
-    user_id: orderData.userId,
-    customer_name: orderData.customerName,
-    customer_phone: orderData.customerPhone,
-    customer_address: orderData.customerAddress,
-    items: formattedItems as any,
-    total_amount: orderData.totalAmount,
-    status: 'pending',
-    created_at: now,
-  };
+  const res = await apiFetch<{ order: OnlineOrder }>(
+    `/api/store/${orderData.userId}/orders`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        customerName: orderData.customerName,
+        customerPhone: orderData.customerPhone,
+        customerAddress: orderData.customerAddress,
+        items: orderData.items,
+        totalAmount: orderData.totalAmount,
+      }),
+    },
+    false,
+  );
+  return res.order;
 }
 
 export async function deleteOnlineOrder(orderId: string): Promise<void> {
+  const uid = getCurrentUid();
+  if (!uid) return;
   try {
-    await supabase.from('bill_items').delete().eq('bill_id', orderId);
-    await supabase.from('bills').delete().eq('id', orderId);
+    const linesSnap = await getDocs(
+      query(
+        collection(db, 'bill_items'),
+        where('user_id', '==', uid),
+        where('bill_id', '==', orderId),
+      ),
+    );
+    await Promise.all(linesSnap.docs.map(d => deleteDoc(d.ref)));
+    await deleteDoc(doc(db, 'bills', orderId));
   } catch (e) {
     console.error('Error deleting completed online order:', e);
   }
 }
 
 export async function fetchOnlineOrders(userId: string): Promise<OnlineOrder[]> {
+  const q = query(collection(db, 'bills'), where('user_id', '==', userId));
+  const snap = await getDocs(q);
+  const bills = snap.docs
+    .map(d => ({ id: d.id, ...(d.data() as Omit<Bill, 'id'>) }))
+    .filter(b => b.extra && (b.extra as any).is_online_order)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
 
-  const { data: bills, error } = await supabase
-    .from('bills')
-    .select('*')
-    .eq('user_id', userId)
-    .not('extra->is_online_order', 'is', null)
-    .order('created_at', { ascending: false });
-  if (error || !bills) return [];
-
-  const onlineBills = bills.filter(b => b.extra && (b.extra as any).is_online_order);
-  if (onlineBills.length === 0) return [];
+  if (bills.length === 0) return [];
 
   const nowMs = Date.now();
-
   const FIVE_MINUTES_MS = 5 * 60 * 1000;
-
   const expiredIds: string[] = [];
 
-  const activeBills = onlineBills.filter(b => {
-
+  const activeBills = bills.filter(b => {
     const extra = (b.extra as any) || {};
     if (extra.order_status === 'completed' && extra.completed_at) {
-
       const completedMs = new Date(extra.completed_at).getTime();
       if (nowMs - completedMs >= FIVE_MINUTES_MS) {
         expiredIds.push(b.id);
@@ -150,38 +107,38 @@ export async function fetchOnlineOrders(userId: string): Promise<OnlineOrder[]> 
     }
     return true;
   });
+
   if (expiredIds.length > 0) {
     await Promise.allSettled(expiredIds.map(id => deleteOnlineOrder(id)));
   }
+
   if (activeBills.length === 0) return [];
 
-  const billIds = activeBills.map(b => b.id);
+  const activeIds = new Set(activeBills.map(b => b.id));
+  const linesSnap = await getDocs(
+    query(collection(db, 'bill_items'), where('user_id', '==', userId)),
+  );
 
-  const { data: billItems } = await supabase
-    .from('bill_items')
-    .select('*')
-    .in('bill_id', billIds);
-
-  const itemsMap: Record<string, any[]> = {};
-  if (billItems && billItems.length > 0) {
-    for (const it of billItems) {
-      if (!itemsMap[it.bill_id]) itemsMap[it.bill_id] = [];
-      itemsMap[it.bill_id].push({
-        item_id: it.item_id || '',
-        item_name: it.item_name,
-        qty: it.qty,
-        rate: it.rate,
-        total: it.total,
-      });
-    }
+  const itemsMap: Record<string, OnlineOrder['items']> = {};
+  for (const d of linesSnap.docs) {
+    const it = d.data() as BillItem;
+    if (!activeIds.has(it.bill_id)) continue;
+    if (!itemsMap[it.bill_id]) itemsMap[it.bill_id] = [];
+    itemsMap[it.bill_id].push({
+      item_id: it.item_id || '',
+      item_name: it.item_name,
+      qty: it.qty,
+      rate: it.rate,
+      total: it.total,
+    });
   }
+
   return activeBills.map(b => {
-
     const extra = (b.extra as any) || {};
-
-    const resolvedItems = itemsMap[b.id] && itemsMap[b.id].length > 0
-      ? itemsMap[b.id]
-      : (extra.order_items || []);
+    const resolvedItems =
+      itemsMap[b.id] && itemsMap[b.id].length > 0
+        ? itemsMap[b.id]
+        : (extra.order_items || []);
     return {
       id: b.id,
       order_number: b.bill_number,
@@ -202,69 +159,57 @@ export async function updateOrderStatus(
   orderId: string,
   status: 'pending' | 'accepted' | 'completed',
 ): Promise<void> {
-
-  const { data: bill } = await supabase
-    .from('bills')
-    .select('extra')
-    .eq('id', orderId)
-    .single();
-
-  const currentExtra = (bill?.extra as object) || {};
-
-  const updatedExtra: any = {
+  const ref = doc(db, 'bills', orderId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  const bill = snap.data() as Bill;
+  const currentExtra = (bill.extra as Record<string, unknown>) || {};
+  const updatedExtra: Record<string, unknown> = {
     ...currentExtra,
     order_status: status,
   };
   if (status === 'completed' && !updatedExtra.completed_at) {
     updatedExtra.completed_at = new Date().toISOString();
   }
-  await supabase
-    .from('bills')
-    .update({ extra: updatedExtra })
-    .eq('id', orderId);
+  await updateDoc(ref, { extra: updatedExtra });
 }
 
 export async function deductInventoryForOrder(
   items: Array<{ item_id: string; qty: number }>,
 ): Promise<void> {
+  const uid = getCurrentUid();
+  if (!uid) return;
 
+  const now = new Date().toISOString();
   const results = await Promise.allSettled(
     items
       .filter(it => it.item_id)
       .map(async it => {
-
-        const { data: item } = await supabase
-          .from('items')
-          .select('stock_qty, track_stock')
-          .eq('id', it.item_id)
-          .single();
-        if (item) {
+        const itemRef = doc(db, 'items', it.item_id);
+        await runTransaction(db, async tx => {
+          const snap = await tx.get(itemRef);
+          if (!snap.exists()) return;
+          const item = snap.data() as Item;
+          if (item.user_id !== uid) return;
 
           const currentStock = item.stock_qty ?? 0;
-
           const newStock = Math.max(0, currentStock - it.qty);
-          await supabase
-            .from('items')
-            .update({ stock_qty: newStock })
-            .eq('id', it.item_id);
-          if (item.track_stock) {
+          tx.update(itemRef, { stock_qty: newStock });
 
-            const { data: itemFull } = await supabase
-              .from('items')
-              .select('user_id')
-              .eq('id', it.item_id)
-              .single();
-            if (itemFull?.user_id) {
-              await supabase.from('stock_movements').insert({
-                item_id: it.item_id,
-                user_id: itemFull.user_id,
-                change: -it.qty,
-                reason: 'sale',
-                note: 'Online order stock deduction',
-              });
-            }
+          if (item.track_stock) {
+            const movRef = doc(collection(db, 'stock_movements'));
+            tx.set(movRef, {
+              id: movRef.id,
+              item_id: it.item_id,
+              user_id: uid,
+              change: -it.qty,
+              reason: 'sale',
+              bill_id: null,
+              note: 'Online order stock deduction',
+              created_at: now,
+            });
           }
-        }
+        });
       }),
   );
 

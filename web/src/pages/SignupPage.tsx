@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 
 import { useAuth } from '../context/AuthContext';
 
@@ -21,8 +21,6 @@ export function SignupPage() {
   const { signUp, signInWithGoogle } = useAuth();
 
   const { toast } = useToast();
-
-  const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
 
@@ -54,6 +52,7 @@ export function SignupPage() {
     }
     setLoading(true);
     setError(null);
+    rememberPendingStoreType(storeType);
 
     const res = await signUp(email, password);
     setLoading(false);
@@ -61,9 +60,7 @@ export function SignupPage() {
       setError(res.error);
       return;
     }
-    rememberPendingStoreType(storeType);
-    toast('Account created 🎉 You can now log in.', 'success');
-    navigate('/login');
+    toast('Account created 🎉 Welcome to BusinessSathi!', 'success');
   }
 
   async function handleGoogleSignup() {

@@ -1,7 +1,15 @@
-import { supabase, escapeLike } from '../lib/supabase';
-
-import type { Bill, BillItem } from '../types/models';
-
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  runTransaction,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, getCurrentUid } from '../lib/firebase';
+import type { Bill, BillItem, Item, Settings } from '../types/models';
 import { BILL_NUMBER_PREFIX } from '../config/constants';
 
 export type BillItemInput = {
@@ -30,26 +38,14 @@ export type BillInput = {
 export type BillWithItems = Bill & { items: BillItem[] };
 
 export async function getNextBillNumber(): Promise<string> {
-
-  const { data: userData } = await supabase.auth.getUser();
-
-  const uid = userData.user?.id;
+  const uid = getCurrentUid();
   if (!uid) return `${BILL_NUMBER_PREFIX}1001`;
 
-  const { data, error } = await supabase
-    .from('bills')
-    .select('bill_number')
-    .eq('user_id', uid)
-    .order('created_at', { ascending: false })
-    .limit(1000);
-  if (error) throw new Error(error.message);
-
+  const bills = await listBills(1000);
   let highest = 1000;
-  for (const row of data ?? []) {
-
+  for (const row of bills) {
     const match = /(\d+)\s*$/.exec(row.bill_number ?? '');
     if (match) {
-
       const n = parseInt(match[1], 10);
       if (Number.isFinite(n) && n > highest) highest = n;
     }
@@ -58,20 +54,15 @@ export async function getNextBillNumber(): Promise<string> {
 }
 
 export async function listBills(limit = 1000): Promise<Bill[]> {
-
-  const { data: userData } = await supabase.auth.getUser();
-
-  const uid = userData.user?.id;
+  const uid = getCurrentUid();
   if (!uid) return [];
 
-  const { data, error } = await supabase
-    .from('bills')
-    .select('*')
-    .eq('user_id', uid)
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) throw new Error(error.message);
-  return (data ?? []) as Bill[];
+  const q = query(collection(db, 'bills'), where('user_id', '==', uid));
+  const snap = await getDocs(q);
+  return snap.docs
+    .map(d => ({ id: d.id, ...(d.data() as Omit<Bill, 'id'>) }))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, limit);
 }
 
 export async function fetchBillsPage(params: {
@@ -81,75 +72,71 @@ export async function fetchBillsPage(params: {
   limit: number;
   offset: number;
 }): Promise<Bill[]> {
-
-  const { data: userData } = await supabase.auth.getUser();
-
-  const uid = userData.user?.id;
-  if (!uid) return [];
-
-  let query = supabase
-    .from('bills')
-    .select('*')
-    .eq('user_id', uid)
-    .order('created_at', { ascending: false })
-    .range(params.offset, params.offset + params.limit - 1);
-
-  const s = params.search?.trim();
-  if (s) query = query.ilike('customer_name', `%${escapeLike(s)}%`);
-
+  const all = await listBills();
+  const s = params.search?.trim().toLowerCase();
   const isValidDate = (d?: string) => d && /^\d{4}-\d{2}-\d{2}$/.test(d);
-  if (isValidDate(params.fromDate)) query = query.gte('created_at', `${params.fromDate}T00:00:00`);
-  if (isValidDate(params.toDate)) query = query.lte('created_at', `${params.toDate}T23:59:59`);
+  const fromMs = isValidDate(params.fromDate)
+    ? new Date(`${params.fromDate}T00:00:00`).getTime()
+    : null;
+  const toMs = isValidDate(params.toDate)
+    ? new Date(`${params.toDate}T23:59:59.999`).getTime()
+    : null;
 
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
-  return (data ?? []) as Bill[];
+  const filtered = all.filter(b => {
+    if (s && !b.customer_name.toLowerCase().includes(s)) return false;
+    const t = new Date(b.created_at).getTime();
+    if (fromMs !== null && t < fromMs) return false;
+    if (toMs !== null && t > toMs) return false;
+    return true;
+  });
+
+  return filtered.slice(params.offset, params.offset + params.limit);
 }
 
-export async function searchBills(query: string): Promise<Bill[]> {
-
-  const { data: userData } = await supabase.auth.getUser();
-
-  const uid = userData.user?.id;
-  if (!uid) return [];
-
-  const q = query.trim();
+export async function searchBills(queryText: string): Promise<Bill[]> {
+  const q = queryText.trim().toLowerCase();
   if (!q) return listBills();
-
-  const { data, error } = await supabase
-    .from('bills')
-    .select('*')
-    .eq('user_id', uid)
-    .ilike('customer_name', `%${escapeLike(q)}%`)
-    .order('created_at', { ascending: false });
-  if (error) throw new Error(error.message);
-  return (data ?? []) as Bill[];
+  const all = await listBills();
+  return all.filter(b => b.customer_name.toLowerCase().includes(q));
 }
 
 export async function getBillItems(billId: string): Promise<BillItem[]> {
+  const uid = getCurrentUid();
+  if (!uid) return [];
 
-  const { data, error } = await supabase
-    .from('bill_items')
-    .select('*')
-    .eq('bill_id', billId);
-  if (error) throw new Error(error.message);
-  return (data ?? []) as BillItem[];
+  const q = query(
+    collection(db, 'bill_items'),
+    where('user_id', '==', uid),
+    where('bill_id', '==', billId),
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<BillItem, 'id'>) }));
 }
 
-export async function getBillWithItems(billId: string, userId?: string): Promise<BillWithItems> {
+export async function getBillWithItems(
+  billId: string,
+  userId?: string,
+): Promise<BillWithItems> {
+  const uid = userId || getCurrentUid();
+  if (!uid) throw new Error('Not authenticated');
 
-  const { data: userData } = await supabase.auth.getUser();
+  const billSnap = await getDoc(doc(db, 'bills', billId));
+  if (!billSnap.exists()) throw new Error('Bill not found');
+  const billData = billSnap.data() as Omit<Bill, 'id'>;
+  if (billData.user_id !== uid) throw new Error('Unauthorized');
 
-  const uid = userId || userData.user?.id;
+  const q = query(
+    collection(db, 'bill_items'),
+    where('user_id', '==', uid),
+    where('bill_id', '==', billId),
+  );
+  const itemsSnap = await getDocs(q);
+  const items = itemsSnap.docs.map(d => ({
+    id: d.id,
+    ...(d.data() as Omit<BillItem, 'id'>),
+  }));
 
-  let query = supabase.from('bills').select('*').eq('id', billId);
-  if (uid) query = query.eq('user_id', uid);
-
-  const { data, error } = await query.single();
-  if (error) throw new Error(error.message);
-
-  const items = await getBillItems(billId);
-  return { ...(data as Bill), items };
+  return { id: billSnap.id, ...billData, items };
 }
 
 export async function createBill(
@@ -160,70 +147,79 @@ export async function createBill(
     throw new Error('A bill must have at least one item.');
   }
 
-  const { data: rpcBillId, error: rpcError } = await supabase.rpc('create_bill_transaction', {
-    p_user_id: userId,
-    p_bill_number: input.billNumber,
-    p_customer_name: input.customerName,
-    p_customer_phone: input.extra?.customer_phone ?? null,
-    p_customer_address: input.extra?.customer_address ?? null,
-    p_subtotal: input.subtotal ?? input.total,
-    p_tax_percent: input.taxPercent ?? 0,
-    p_tax_amount: input.taxAmount ?? 0,
-    p_service_charge: input.extra?.service_charge ?? 0,
-    p_discount_percent: input.extra?.discount_percent ?? 0,
-    p_discount_amount: input.discountAmount ?? 0,
-    p_total_amount: input.total,
-    p_notes: input.extra?.notes ?? null,
-    p_order_type: input.extra?.order_type ?? null,
-    p_table_number: input.extra?.table_number ?? null,
-    p_customer_id: input.customerId ?? null,
-    p_items: input.items,
-  });
-  if (!rpcError && rpcBillId) {
+  const billRef = doc(collection(db, 'bills'));
+  const now = new Date().toISOString();
+  const billPayload: Omit<Bill, 'id'> = {
+    user_id: userId,
+    customer_id: input.customerId,
+    customer_name: input.customerName,
+    bill_number: input.billNumber,
+    total_amount: input.total,
+    subtotal: input.subtotal ?? input.total,
+    discount_amount: input.discountAmount ?? 0,
+    tax_percent: input.taxPercent ?? 0,
+    tax_amount: input.taxAmount ?? 0,
+    extra: input.extra ?? {},
+    created_at: now,
+  };
 
-    const { data: created, error: fetchErr } = await supabase
-      .from('bills')
-      .select('*')
-      .eq('id', rpcBillId)
-      .single();
-    if (!fetchErr && created) return created as Bill;
-  }
+  const uniqueItemIds = Array.from(
+    new Set(input.items.map(i => i.item_id).filter((id): id is string => Boolean(id))),
+  );
 
-  const { data: bill, error } = await supabase
-    .from('bills')
-    .insert({
-      user_id: userId,
-      customer_id: input.customerId,
-      customer_name: input.customerName,
-      bill_number: input.billNumber,
-      total_amount: input.total,
-      subtotal: input.subtotal ?? input.total,
-      discount_amount: input.discountAmount ?? 0,
-      tax_percent: input.taxPercent ?? 0,
-      tax_amount: input.taxAmount ?? 0,
-      extra: input.extra ?? {},
-    })
-    .select()
-    .single();
-  if (error) throw new Error(error.message);
-
-  const rows = input.items.map(it => ({ bill_id: bill.id, ...it }));
-
-  const { error: itemsError } = await supabase.from('bill_items').insert(rows);
-  if (itemsError) {
-
-    const { error: undoError } = await supabase
-      .from('bills')
-      .delete()
-      .eq('id', bill.id);
-    if (undoError) {
-      throw new Error(
-        `${itemsError.message} (and cleanup failed: ${undoError.message})`,
-      );
+  await runTransaction(db, async tx => {
+    const itemMap = new Map<string, Item>();
+    for (const itemId of uniqueItemIds) {
+      const itemSnap = await tx.get(doc(db, 'items', itemId));
+      if (itemSnap.exists()) {
+        itemMap.set(itemId, { id: itemSnap.id, ...(itemSnap.data() as Omit<Item, 'id'>) });
+      }
     }
-    throw new Error(itemsError.message);
-  }
-  return bill as Bill;
+
+    tx.set(billRef, { id: billRef.id, ...billPayload });
+
+    const qtyByItem = new Map<string, number>();
+    for (const it of input.items) {
+      const lineRef = doc(collection(db, 'bill_items'));
+      tx.set(lineRef, {
+        id: lineRef.id,
+        user_id: userId,
+        bill_id: billRef.id,
+        item_id: it.item_id ?? null,
+        item_name: it.item_name,
+        qty: it.qty,
+        rate: it.rate,
+        total: it.total,
+        discount: it.discount ?? 0,
+        meta: it.meta ?? {},
+      });
+
+      if (it.item_id) {
+        qtyByItem.set(it.item_id, (qtyByItem.get(it.item_id) ?? 0) + it.qty);
+      }
+    }
+
+    for (const [itemId, soldQty] of qtyByItem.entries()) {
+      const item = itemMap.get(itemId);
+      if (item && item.user_id === userId && item.track_stock) {
+        const nextStock = (item.stock_qty ?? 0) - soldQty;
+        tx.update(doc(db, 'items', itemId), { stock_qty: nextStock });
+        const movRef = doc(collection(db, 'stock_movements'));
+        tx.set(movRef, {
+          id: movRef.id,
+          user_id: userId,
+          item_id: itemId,
+          change: -soldQty,
+          reason: 'sale',
+          bill_id: billRef.id,
+          note: null,
+          created_at: now,
+        });
+      }
+    }
+  });
+
+  return { id: billRef.id, ...billPayload };
 }
 
 export async function updateBill(
@@ -234,34 +230,64 @@ export async function updateBill(
     throw new Error('A bill must have at least one item.');
   }
 
-  const { data: currentBill } = await supabase.from('bills').select('user_id').eq('id', billId).single();
-  if (currentBill?.user_id) {
+  const uid = getCurrentUid();
+  if (!uid) throw new Error('Not authenticated');
 
-    const { error: rpcError } = await supabase.rpc('update_bill_transaction', {
-      p_bill_id: billId,
-      p_user_id: currentBill.user_id,
-      p_customer_name: input.customerName,
-      p_customer_phone: input.extra?.customer_phone ?? null,
-      p_customer_address: input.extra?.customer_address ?? null,
-      p_subtotal: input.subtotal ?? input.total,
-      p_tax_percent: input.taxPercent ?? 0,
-      p_tax_amount: input.taxAmount ?? 0,
-      p_service_charge: input.extra?.service_charge ?? 0,
-      p_discount_percent: input.extra?.discount_percent ?? 0,
-      p_discount_amount: input.discountAmount ?? 0,
-      p_total_amount: input.total,
-      p_notes: input.extra?.notes ?? null,
-      p_order_type: input.extra?.order_type ?? null,
-      p_table_number: input.extra?.table_number ?? null,
-      p_customer_id: input.customerId ?? null,
-      p_items: input.items,
-    });
-    if (!rpcError) return;
-  }
+  const billRef = doc(db, 'bills', billId);
+  const oldLinesSnap = await getDocs(
+    query(
+      collection(db, 'bill_items'),
+      where('user_id', '==', uid),
+      where('bill_id', '==', billId),
+    ),
+  );
+  const oldLines = oldLinesSnap.docs.map(d => ({
+    ref: d.ref,
+    data: d.data() as BillItem,
+  }));
 
-  const { error } = await supabase
-    .from('bills')
-    .update({
+  const uniqueItemIds = Array.from(
+    new Set([
+      ...oldLines.map(l => l.data.item_id).filter((id): id is string => Boolean(id)),
+      ...input.items.map(i => i.item_id).filter((id): id is string => Boolean(id)),
+    ]),
+  );
+
+  const now = new Date().toISOString();
+
+  await runTransaction(db, async tx => {
+    const billSnap = await tx.get(billRef);
+    if (!billSnap.exists()) throw new Error('Bill not found');
+    const billData = billSnap.data() as Bill;
+    if (billData.user_id !== uid) throw new Error('Unauthorized');
+
+    const itemMap = new Map<string, Item>();
+    for (const itemId of uniqueItemIds) {
+      const itemSnap = await tx.get(doc(db, 'items', itemId));
+      if (itemSnap.exists()) {
+        itemMap.set(itemId, { id: itemSnap.id, ...(itemSnap.data() as Omit<Item, 'id'>) });
+      }
+    }
+
+    const deltaByItem = new Map<string, number>();
+    for (const l of oldLines) {
+      if (l.data.item_id) {
+        deltaByItem.set(
+          l.data.item_id,
+          (deltaByItem.get(l.data.item_id) ?? 0) + l.data.qty,
+        );
+      }
+    }
+    for (const it of input.items) {
+      if (it.item_id) {
+        deltaByItem.set(
+          it.item_id,
+          (deltaByItem.get(it.item_id) ?? 0) - it.qty,
+        );
+      }
+    }
+
+    tx.update(billRef, {
       customer_id: input.customerId,
       customer_name: input.customerName,
       bill_number: input.billNumber,
@@ -271,81 +297,174 @@ export async function updateBill(
       tax_percent: input.taxPercent ?? 0,
       tax_amount: input.taxAmount ?? 0,
       extra: input.extra ?? {},
-    })
-    .eq('id', billId);
-  if (error) throw new Error(error.message);
+    });
 
-  const { data: oldRows, error: readError } = await supabase
-    .from('bill_items')
-    .select('*')
-    .eq('bill_id', billId);
-  if (readError) throw new Error(readError.message);
-
-  const { error: delError } = await supabase
-    .from('bill_items')
-    .delete()
-    .eq('bill_id', billId);
-  if (delError) throw new Error(delError.message);
-
-  const rows = input.items.map(it => ({ bill_id: billId, ...it }));
-
-  const { error: insError } = await supabase.from('bill_items').insert(rows);
-  if (insError) {
-    if (oldRows && oldRows.length > 0) {
-      await supabase.from('bill_items').insert(oldRows);
+    for (const l of oldLines) {
+      tx.delete(l.ref);
     }
-    throw new Error(insError.message);
-  }
+
+    for (const it of input.items) {
+      const lineRef = doc(collection(db, 'bill_items'));
+      tx.set(lineRef, {
+        id: lineRef.id,
+        user_id: uid,
+        bill_id: billId,
+        item_id: it.item_id ?? null,
+        item_name: it.item_name,
+        qty: it.qty,
+        rate: it.rate,
+        total: it.total,
+        discount: it.discount ?? 0,
+        meta: it.meta ?? {},
+      });
+    }
+
+    for (const [itemId, netChange] of deltaByItem.entries()) {
+      if (netChange === 0) continue;
+      const item = itemMap.get(itemId);
+      if (item && item.user_id === uid && item.track_stock) {
+        const nextStock = (item.stock_qty ?? 0) + netChange;
+        tx.update(doc(db, 'items', itemId), { stock_qty: nextStock });
+        const movRef = doc(collection(db, 'stock_movements'));
+        tx.set(movRef, {
+          id: movRef.id,
+          user_id: uid,
+          item_id: itemId,
+          change: netChange,
+          reason: netChange > 0 ? 'return' : 'sale',
+          bill_id: billId,
+          note: 'Bill updated',
+          created_at: now,
+        });
+      }
+    }
+  });
 }
 
 export async function deleteBill(billId: string, userId?: string): Promise<void> {
+  const uid = userId || getCurrentUid();
+  if (!uid) throw new Error('Not authenticated');
 
-  const { data: userData } = await supabase.auth.getUser();
+  const billRef = doc(db, 'bills', billId);
+  const billSnap = await getDoc(billRef);
+  if (!billSnap.exists()) throw new Error('Bill not found');
 
-  const uid = userId || userData.user?.id;
+  const currentBill = billSnap.data() as Bill;
+  if (currentBill.user_id !== uid) throw new Error('Unauthorized');
 
-  let query = supabase
-    .from('bills')
-    .select('user_id, created_at')
-    .eq('id', billId);
-  if (uid) query = query.eq('user_id', uid);
+  const settingsSnap = await getDoc(doc(db, 'settings', uid));
+  const settings = settingsSnap.exists() ? (settingsSnap.data() as Settings) : null;
+  if (settings?.store_type === 'medical') {
+    throw new Error(
+      'Medical store bills cannot be deleted due to regulatory compliance requirements.',
+    );
+  }
 
-  const { data: currentBill } = await query.single();
-  if (currentBill?.created_at) {
-
+  if (currentBill.created_at) {
     const ageInMs = Date.now() - new Date(currentBill.created_at).getTime();
-
     const maxAgeMs = 7 * 24 * 60 * 60 * 1000;
     if (ageInMs > maxAgeMs) {
-      throw new Error('Bills older than 7 days cannot be deleted for accounting and audit compliance.');
+      throw new Error(
+        'Bills older than 7 days cannot be deleted for accounting and audit compliance.',
+      );
     }
   }
-  if (currentBill?.user_id) {
 
-    const { error: rpcError } = await supabase.rpc('delete_bill_transaction', {
-      p_bill_id: billId,
-      p_user_id: currentBill.user_id,
-    });
-    if (!rpcError) return;
-  }
+  const linesSnap = await getDocs(
+    query(
+      collection(db, 'bill_items'),
+      where('user_id', '==', uid),
+      where('bill_id', '==', billId),
+    ),
+  );
+  const lines = linesSnap.docs.map(d => ({
+    ref: d.ref,
+    data: d.data() as BillItem,
+  }));
 
-  let delQuery = supabase.from('bills').delete().eq('id', billId);
-  if (uid) delQuery = delQuery.eq('user_id', uid);
+  const uniqueItemIds = Array.from(
+    new Set(lines.map(l => l.data.item_id).filter((id): id is string => Boolean(id))),
+  );
+  const now = new Date().toISOString();
 
-  const { error } = await delQuery;
-  if (error) throw new Error(error.message);
+  await runTransaction(db, async tx => {
+    const itemMap = new Map<string, Item>();
+    for (const itemId of uniqueItemIds) {
+      const itemSnap = await tx.get(doc(db, 'items', itemId));
+      if (itemSnap.exists()) {
+        itemMap.set(itemId, { id: itemSnap.id, ...(itemSnap.data() as Omit<Item, 'id'>) });
+      }
+    }
+
+    const returnByItem = new Map<string, number>();
+    for (const l of lines) {
+      if (l.data.item_id) {
+        returnByItem.set(
+          l.data.item_id,
+          (returnByItem.get(l.data.item_id) ?? 0) + l.data.qty,
+        );
+      }
+      tx.delete(l.ref);
+    }
+
+    for (const [itemId, returnQty] of returnByItem.entries()) {
+      const item = itemMap.get(itemId);
+      if (item && item.user_id === uid && item.track_stock) {
+        tx.update(doc(db, 'items', itemId), {
+          stock_qty: (item.stock_qty ?? 0) + returnQty,
+        });
+        const movRef = doc(collection(db, 'stock_movements'));
+        tx.set(movRef, {
+          id: movRef.id,
+          user_id: uid,
+          item_id: itemId,
+          change: returnQty,
+          reason: 'return',
+          bill_id: null,
+          note: 'Bill deleted',
+          created_at: now,
+        });
+      }
+    }
+
+    tx.delete(billRef);
+  });
 }
 
 export async function deleteAllBills(userId: string): Promise<void> {
+  const settingsSnap = await getDoc(doc(db, 'settings', userId));
+  const settings = settingsSnap.exists() ? (settingsSnap.data() as Settings) : null;
+  if (settings?.store_type === 'medical') {
+    throw new Error(
+      'Medical store bills cannot be deleted due to regulatory compliance requirements.',
+    );
+  }
 
-  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const cutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const billsSnap = await getDocs(
+    query(collection(db, 'bills'), where('user_id', '==', userId)),
+  );
+  const recentBills = billsSnap.docs.filter(d => {
+    const data = d.data() as Bill;
+    return new Date(data.created_at).getTime() >= cutoffMs;
+  });
 
-  const { error } = await supabase
-    .from('bills')
-    .delete()
-    .eq('user_id', userId)
-    .gte('created_at', sevenDaysAgo);
-  if (error) throw new Error(error.message);
+  if (recentBills.length === 0) return;
+
+  const recentIds = new Set(recentBills.map(d => d.id));
+  const linesSnap = await getDocs(
+    query(collection(db, 'bill_items'), where('user_id', '==', userId)),
+  );
+  const linesToDelete = linesSnap.docs.filter(d =>
+    recentIds.has((d.data() as BillItem).bill_id),
+  );
+
+  const refs = [...linesToDelete.map(d => d.ref), ...recentBills.map(d => d.ref)];
+  for (let i = 0; i < refs.length; i += 400) {
+    const batch = writeBatch(db);
+    refs.slice(i, i + 400).forEach(r => batch.delete(r));
+    await batch.commit();
+  }
 }
 
 export type ExpiringLine = {
@@ -357,32 +476,45 @@ export type ExpiringLine = {
   customer_name?: string;
 };
 
-export async function getExpiringBatches(daysAhead = 60, userId?: string): Promise<ExpiringLine[]> {
-
-  const { data: userData } = await supabase.auth.getUser();
-
-  const uid = userId || userData.user?.id;
+export async function getExpiringBatches(
+  daysAhead = 60,
+  userId?: string,
+): Promise<ExpiringLine[]> {
+  const uid = userId || getCurrentUid();
   if (!uid) return [];
 
   const cutoff = new Date(Date.now() + daysAhead * 86400000)
     .toISOString()
     .slice(0, 10);
 
-  const { data, error } = await supabase
-    .from('bill_items')
-    .select('id, item_name, meta, bills!inner(user_id, bill_number, customer_name)')
-    .eq('bills.user_id', uid)
-    .not('meta->>expiry_date', 'is', null)
-    .lte('meta->>expiry_date', cutoff)
-    .order('meta->>expiry_date', { ascending: true })
-    .limit(100);
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((r: any) => ({
-    id: r.id,
-    item_name: r.item_name,
-    expiry_date: r.meta?.expiry_date,
-    batch_no: r.meta?.batch_no,
-    bill_number: r.bills?.bill_number,
-    customer_name: r.bills?.customer_name,
-  }));
+  const [linesSnap, billsSnap] = await Promise.all([
+    getDocs(query(collection(db, 'bill_items'), where('user_id', '==', uid))),
+    getDocs(query(collection(db, 'bills'), where('user_id', '==', uid))),
+  ]);
+
+  const billMap = new Map<string, Bill>();
+  billsSnap.docs.forEach(d => {
+    billMap.set(d.id, { id: d.id, ...(d.data() as Omit<Bill, 'id'>) });
+  });
+
+  const expiring: ExpiringLine[] = [];
+  for (const d of linesSnap.docs) {
+    const line = d.data() as BillItem;
+    const exp = line.meta?.expiry_date;
+    if (!exp || exp > cutoff) continue;
+    const parent = billMap.get(line.bill_id);
+    if (!parent) continue;
+    expiring.push({
+      id: d.id,
+      item_name: line.item_name,
+      expiry_date: exp,
+      batch_no: line.meta?.batch_no,
+      bill_number: parent.bill_number,
+      customer_name: parent.customer_name,
+    });
+  }
+
+  return expiring
+    .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date))
+    .slice(0, 100);
 }

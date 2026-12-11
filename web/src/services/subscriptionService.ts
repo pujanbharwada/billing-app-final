@@ -1,6 +1,15 @@
-import { supabase } from '../lib/supabase';
-
-import type { Subscription } from '../types/models';
+import {
+  addDoc,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  where,
+} from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { apiFetch } from '../lib/api';
+import type { Subscription, SubscriptionPayment } from '../types/models';
 
 export type SubStatus = 'frozen' | 'trial' | 'active' | 'expired';
 
@@ -30,14 +39,9 @@ export function planLabel(key: string | null | undefined): string {
 }
 
 export async function getSubscription(userId: string): Promise<Subscription | null> {
-
-  const { data, error } = await supabase
-    .from('subscriptions')
-    .select('*')
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  return (data as Subscription) ?? null;
+  const snap = await getDoc(doc(db, 'subscriptions', userId));
+  if (!snap.exists()) return null;
+  return { id: snap.id, ...(snap.data() as Omit<Subscription, 'id'>) };
 }
 
 export function computeStatus(sub: Subscription | null): {
@@ -62,18 +66,8 @@ export function computeStatus(sub: Subscription | null): {
 }
 
 export function isAppUsable(sub: Subscription | null): boolean {
-
   const { status } = computeStatus(sub);
   return status === 'trial' || status === 'active';
-}
-
-export async function activateSubscription(userId: string): Promise<void> {
-
-  const { error } = await supabase
-    .from('subscriptions')
-    .update({ status: 'active', updated_at: new Date().toISOString() })
-    .eq('user_id', userId);
-  if (error) throw new Error(error.message);
 }
 
 export async function submitSubscriptionPayment(
@@ -82,44 +76,43 @@ export async function submitSubscriptionPayment(
   planKey: string,
   amount: number,
 ): Promise<void> {
-
-  const { error } = await supabase.from('subscription_payments').insert({
+  const now = new Date().toISOString();
+  await addDoc(collection(db, 'subscription_payments'), {
     user_id: userId,
     user_email: userEmail,
     plan_key: planKey,
-    amount: amount,
+    amount,
     status: 'pending',
+    created_at: now,
+    updated_at: now,
   });
-  if (error) throw new Error(error.message);
 }
 
-export async function getUserPendingPayment(userId: string) {
+export async function getUserPendingPayment(
+  userId: string,
+): Promise<SubscriptionPayment | null> {
   try {
-
-    const { data, error } = await supabase
-      .from('subscription_payments')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('status', 'pending')
-      .order('created_at', { ascending: false })
-      .maybeSingle();
-    if (error) return null;
-    return data;
+    const q = query(
+      collection(db, 'subscription_payments'),
+      where('user_id', '==', userId),
+    );
+    const snap = await getDocs(q);
+    const pending = snap.docs
+      .map(d => ({ id: d.id, ...(d.data() as Omit<SubscriptionPayment, 'id'>) }))
+      .filter(p => p.status === 'pending')
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return pending[0] ?? null;
   } catch {
     return null;
   }
 }
 
-export async function getPendingSubscriptionRequests() {
+export async function getPendingSubscriptionRequests(): Promise<SubscriptionPayment[]> {
   try {
-
-    const { data: payments, error } = await supabase
-      .from('subscription_payments')
-      .select('*')
-      .eq('status', 'pending')
-      .order('created_at', { ascending: false });
-    if (error || !payments) return [];
-    return payments;
+    const res = await apiFetch<{ payments: SubscriptionPayment[] }>(
+      '/api/admin/subscription-payments',
+    );
+    return res.payments ?? [];
   } catch {
     return [];
   }
@@ -130,62 +123,20 @@ export async function approveSubscriptionRequest(
   userId: string,
   planKey: string,
 ): Promise<void> {
-
-  const planObj = PLANS.find(p => p.key === planKey);
-
-  const days = planObj?.days ?? null;
-
-  const existingSub = await getSubscription(userId);
-
-  let baseMs = Date.now();
-  if (existingSub && existingSub.status === 'active' && existingSub.plan !== 'trial' && existingSub.trial_end) {
-
-    const currentEndMs = new Date(existingSub.trial_end).getTime();
-    if (Number.isFinite(currentEndMs) && currentEndMs > Date.now()) {
-      baseMs = currentEndMs;
-    }
-  }
-
-  let trialEndIso: string | null = null;
-  if (days !== null) {
-    trialEndIso = new Date(baseMs + days * 86400000).toISOString();
-  }
-
-  const { error: subErr } = await supabase
-    .from('subscriptions')
-    .update({
-      status: 'active',
-      plan: planKey,
-      trial_end: trialEndIso,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('user_id', userId);
-  if (subErr) throw new Error(subErr.message);
-  try {
-    await supabase.from('subscription_payments').delete().eq('id', paymentId);
-  } catch {
-    await supabase.from('subscription_payments').update({ status: 'approved' }).eq('id', paymentId);
-  }
+  await apiFetch(`/api/admin/subscription-payments/${paymentId}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ userId, planKey }),
+  });
 }
 
 export async function rejectSubscriptionRequest(paymentId: string): Promise<void> {
-  try {
-    await supabase.from('subscription_payments').delete().eq('id', paymentId);
-  } catch {
-    await supabase.from('subscription_payments').update({ status: 'rejected' }).eq('id', paymentId);
-  }
+  await apiFetch(`/api/admin/subscription-payments/${paymentId}/reject`, {
+    method: 'POST',
+  });
 }
 
 export async function clearAllPendingSubscriptionRequests(): Promise<void> {
-
-  const { error } = await supabase
-    .from('subscription_payments')
-    .delete()
-    .neq('id', '00000000-0000-0000-0000-000000000000');
-  if (error) {
-    await supabase
-      .from('subscription_payments')
-      .update({ status: 'rejected' })
-      .neq('id', '00000000-0000-0000-0000-000000000000');
-  }
+  await apiFetch('/api/admin/subscription-payments/clear', {
+    method: 'POST',
+  });
 }

@@ -79,10 +79,14 @@ yarn-error.log
 .env.local
 web/.env
 web/.env.local
+backend/.env
+backend/.env.local
 
 # Build artifacts
 web/dist/
 web/tsconfig.tsbuildinfo
+backend/dist/
+backend/tsconfig.tsbuildinfo
 
 # Signing secrets
 web/android/keystore.properties

@@ -1,5 +1,12 @@
-import { supabase } from '../lib/supabase';
-
+import {
+  collection,
+  doc,
+  getDocs,
+  query,
+  runTransaction,
+  where,
+} from 'firebase/firestore';
+import { db, getCurrentUid } from '../lib/firebase';
 import type { Item, StockMovement } from '../types/models';
 
 export type StockReason = 'restock' | 'adjustment' | 'return' | 'opening';
@@ -10,77 +17,90 @@ export async function adjustStock(
   reason: StockReason,
   note?: string,
 ): Promise<void> {
+  const uid = getCurrentUid();
+  if (!uid) throw new Error('Not authenticated');
 
-  const { error } = await supabase.rpc('adjust_stock', {
-    p_item_id: itemId,
-    p_change: change,
-    p_reason: reason,
-    p_note: note ?? null,
+  const itemRef = doc(db, 'items', itemId);
+  const movRef = doc(collection(db, 'stock_movements'));
+  const now = new Date().toISOString();
+
+  await runTransaction(db, async tx => {
+    const snap = await tx.get(itemRef);
+    if (!snap.exists()) throw new Error('Item not found');
+    const data = snap.data() as Item;
+    if (data.user_id !== uid) throw new Error('Not allowed');
+
+    const nextQty = (data.stock_qty ?? 0) + change;
+    tx.update(itemRef, { stock_qty: nextQty });
+    tx.set(movRef, {
+      id: movRef.id,
+      user_id: uid,
+      item_id: itemId,
+      change,
+      reason,
+      bill_id: null,
+      note: note ?? null,
+      created_at: now,
+    });
   });
-  if (error) throw new Error(error.message);
 }
 
 export async function listLowStock(limit = 1000): Promise<Item[]> {
-
-  const { data: userData } = await supabase.auth.getUser();
-
-  const uid = userData.user?.id;
+  const uid = getCurrentUid();
   if (!uid) return [];
 
-  const { data, error } = await supabase
-    .from('items')
-    .select('*')
-    .eq('user_id', uid)
-    .eq('track_stock', true)
-    .order('stock_qty', { ascending: true })
-    .limit(limit);
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as Item[]).filter(
-    i => (i.stock_qty ?? 0) <= (i.reorder_level ?? 0),
-  );
+  const q = query(collection(db, 'items'), where('user_id', '==', uid));
+  const snap = await getDocs(q);
+  return snap.docs
+    .map(d => ({ id: d.id, ...(d.data() as Omit<Item, 'id'>) }))
+    .filter(i => i.track_stock && (i.stock_qty ?? 0) <= (i.reorder_level ?? 0))
+    .sort((a, b) => (a.stock_qty ?? 0) - (b.stock_qty ?? 0))
+    .slice(0, limit);
 }
 
 export async function listMovements(
   itemId: string,
   limit = 50,
 ): Promise<StockMovement[]> {
-
-  const { data: userData } = await supabase.auth.getUser();
-
-  const uid = userData.user?.id;
+  const uid = getCurrentUid();
   if (!uid) return [];
 
-  const { data, error } = await supabase
-    .from('stock_movements')
-    .select('*')
-    .eq('user_id', uid)
-    .eq('item_id', itemId)
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) throw new Error(error.message);
-  return (data ?? []) as StockMovement[];
+  const q = query(collection(db, 'stock_movements'), where('user_id', '==', uid));
+  const snap = await getDocs(q);
+  return snap.docs
+    .map(d => ({ id: d.id, ...(d.data() as Omit<StockMovement, 'id'>) }))
+    .filter(m => m.item_id === itemId)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, limit);
 }
 
 export type MovementWithItem = StockMovement & { item_name?: string };
 
 export async function listRecentMovements(limit = 50): Promise<MovementWithItem[]> {
-
-  const { data: userData } = await supabase.auth.getUser();
-
-  const uid = userData.user?.id;
+  const uid = getCurrentUid();
   if (!uid) return [];
 
-  const { data, error } = await supabase
-    .from('stock_movements')
-    .select('*, items(item_name)')
-    .eq('user_id', uid)
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as any[]).map(m => ({
-    ...(m as StockMovement),
-    item_name: m.items?.item_name,
-  }));
+  const [movSnap, itemsSnap] = await Promise.all([
+    getDocs(query(collection(db, 'stock_movements'), where('user_id', '==', uid))),
+    getDocs(query(collection(db, 'items'), where('user_id', '==', uid))),
+  ]);
+
+  const itemMap = new Map<string, string>();
+  itemsSnap.docs.forEach(d => {
+    const data = d.data() as Item;
+    itemMap.set(d.id, data.item_name);
+  });
+
+  return movSnap.docs
+    .map(d => {
+      const m = { id: d.id, ...(d.data() as Omit<StockMovement, 'id'>) };
+      return {
+        ...m,
+        item_name: itemMap.get(m.item_id),
+      };
+    })
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, limit);
 }
 
 export type ValuationRow = {
@@ -101,30 +121,21 @@ export type InventorySummary = {
 };
 
 export async function getInventorySummary(): Promise<InventorySummary> {
-
-  const { data: userData } = await supabase.auth.getUser();
-
-  const uid = userData.user?.id;
+  const uid = getCurrentUid();
   if (!uid) {
     return { rows: [], totalValue: 0, trackedCount: 0, lowCount: 0 };
   }
 
-  const { data, error } = await supabase
-    .from('items')
-    .select('*')
-    .eq('user_id', uid)
-    .eq('track_stock', true)
-    .order('item_name', { ascending: true });
-  if (error) throw new Error(error.message);
-
-  const items = (data ?? []) as Item[];
+  const q = query(collection(db, 'items'), where('user_id', '==', uid));
+  const snap = await getDocs(q);
+  const items = snap.docs
+    .map(d => ({ id: d.id, ...(d.data() as Omit<Item, 'id'>) }))
+    .filter(i => i.track_stock)
+    .sort((a, b) => a.item_name.localeCompare(b.item_name));
 
   const rows: ValuationRow[] = items.map(i => {
-
     const qty = i.stock_qty ?? 0;
-
     const reorder = i.reorder_level ?? 0;
-
     const cost = i.cost_price ?? null;
     return {
       item_id: i.id,
@@ -136,6 +147,7 @@ export async function getInventorySummary(): Promise<InventorySummary> {
       low: qty <= reorder,
     };
   });
+
   return {
     rows,
     totalValue: rows.reduce((s, r) => s + r.value, 0),

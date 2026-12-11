@@ -1,51 +1,31 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-
 import { useAuth } from './context/AuthContext';
-
 import {
   SubscriptionProvider,
   useSubscription,
 } from './context/SubscriptionContext';
-
 import { SettingsProvider } from './context/SettingsContext';
-
-import { isSupabaseConfigured } from './config/supabase';
-
+import { isFirebaseConfigured } from './config/firebase';
 import { Spinner } from './components/UI';
-
 import { Layout } from './components/Layout';
-
 import { LoginPage } from './pages/LoginPage';
-
 import { SignupPage } from './pages/SignupPage';
-
+import { MobileAuthPage } from './pages/MobileAuthPage';
 import { DashboardPage } from './pages/DashboardPage';
-
 import { CustomersPage } from './pages/CustomersPage';
-
 import { ItemsPage } from './pages/ItemsPage';
-
 import { InventoryPage } from './pages/InventoryPage';
-
 import { BillingPage } from './pages/BillingPage';
-
 import { HistoryPage } from './pages/HistoryPage';
-
 import { AdminPage } from './pages/AdminPage';
-
 import { SettingsPage } from './pages/SettingsPage';
-
 import { OnlineOrdersPage } from './pages/OnlineOrdersPage';
-
 import { PublicStorePage } from './pages/PublicStorePage';
-
 import { PendingApprovalPage } from './pages/PendingApprovalPage';
-
 import { NotConfiguredPage } from './pages/NotConfiguredPage';
 
 function UserApp() {
-
-  const { status, loading, inventoryEnabled } = useSubscription();
+  const { status, loading } = useSubscription();
   if (loading) return <Spinner text="Loading…" />;
   if (status === 'frozen' || status === 'expired') return <PendingApprovalPage />;
   return (
@@ -70,12 +50,13 @@ function UserApp() {
 }
 
 export function App() {
-
   const { user, isAdmin, initializing, profileLoading } = useAuth();
-
   const location = useLocation();
-  if (!isSupabaseConfigured) return <NotConfiguredPage />;
+  if (!isFirebaseConfigured) return <NotConfiguredPage />;
   if (initializing) return <Spinner text="Starting…" />;
+  if (location.pathname === '/mobile-auth') {
+    return <MobileAuthPage />;
+  }
   if (location.pathname.startsWith('/store/')) {
     return (
       <Routes>
