@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { Capacitor } from '@capacitor/core';
 import { apiFetch } from '../lib/api';
 import type { Item, Settings } from '../types/models';
 
@@ -364,26 +365,28 @@ export function PublicStorePage() {
               ) : null}
             </div>
           </div>
-          <a
-            href="/BusinessSathi.apk"
-            download="BusinessSathi.apk"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '8px 16px',
-              background: 'var(--primary)',
-              color: '#fff',
-              borderRadius: 'var(--radius-md)',
-              fontSize: 13,
-              fontWeight: 800,
-              textDecoration: 'none',
-              whiteSpace: 'nowrap',
-              boxShadow: '0 2px 8px rgba(37, 99, 235, 0.3)',
-            }}
-          >
-            📲 Download Our App
-          </a>
+          {!Capacitor.isNativePlatform() ? (
+            <a
+              href="/BusinessSathi.apk"
+              download="BusinessSathi.apk"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '8px 16px',
+                background: 'var(--primary)',
+                color: '#fff',
+                borderRadius: 'var(--radius-md)',
+                fontSize: 13,
+                fontWeight: 800,
+                textDecoration: 'none',
+                whiteSpace: 'nowrap',
+                boxShadow: '0 2px 8px rgba(37, 99, 235, 0.3)',
+              }}
+            >
+              📲 Download Our App
+            </a>
+          ) : null}
         </div>
       </header>
       {/* Main Catalog Content */}

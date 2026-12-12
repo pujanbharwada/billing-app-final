@@ -2,6 +2,8 @@ import { useState } from 'react';
 
 import { NavLink, useNavigate } from 'react-router-dom';
 
+import { Capacitor } from '@capacitor/core';
+
 import { useAuth } from '../context/AuthContext';
 
 import { useSubscription } from '../context/SubscriptionContext';
@@ -272,14 +274,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
             >
               ⚡ Upgrade Plan
             </button>
-            <a
-              href="/BusinessSathi.apk"
-              download="BusinessSathi.apk"
-              className="btn btn-secondary btn-sm"
-              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
-            >
-              📲 {t('downloadOurApp')}
-            </a>
+            {!Capacitor.isNativePlatform() ? (
+              <a
+                href="/BusinessSathi.apk"
+                download="BusinessSathi.apk"
+                className="btn btn-secondary btn-sm"
+                style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
+              >
+                📲 {t('downloadOurApp')}
+              </a>
+            ) : null}
           </div>
         </header>
         <ExpiryReminder />
