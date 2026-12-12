@@ -47,9 +47,13 @@ router.post('/bootstrap', requireAuth, async (req: AuthedRequest, res) => {
       await profileRef.set(profileData);
     } else {
       profileData = profileSnap.data();
-      if (isConfiguredAdmin(email) && profileData?.role !== 'admin') {
+      const shouldBeAdmin = isConfiguredAdmin(email);
+      if (shouldBeAdmin && profileData?.role !== 'admin') {
         await profileRef.update({ role: 'admin' });
         profileData = { ...profileData, role: 'admin' };
+      } else if (!shouldBeAdmin && profileData?.role === 'admin') {
+        await profileRef.update({ role: 'user' });
+        profileData = { ...profileData, role: 'user' };
       }
     }
 

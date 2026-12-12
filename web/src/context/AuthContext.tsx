@@ -50,6 +50,38 @@ function mapUser(u: FirebaseUser | null): AuthUser | null {
   return { id: u.uid, email: u.email ?? null };
 }
 
+function formatAuthError(err: any, fallback: string): string {
+  const code = String(err?.code || '');
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect email or password.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Please log in.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters.';
+    case 'auth/too-many-requests':
+      return 'Too many failed attempts. Please wait a few minutes and try again.';
+    case 'auth/network-request-failed':
+      return 'Network error. Please check your internet connection.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Google sign-in was cancelled.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled.';
+    case 'auth/operation-not-allowed':
+      return 'This sign-in method is not enabled.';
+    default: {
+      const msg = String(err?.message || '');
+      if (msg && !msg.includes('Firebase:')) return msg;
+      return fallback;
+    }
+  }
+}
+
 export function AuthProvider({ children }: PropsWithChildren) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [initializing, setInitializing] = useState(true);
@@ -175,7 +207,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         await createUserWithEmailAndPassword(auth, email.trim(), password);
         return { error: null };
       } catch (e: any) {
-        return { error: e?.message ?? 'Could not create account.' };
+        return { error: formatAuthError(e, 'Could not create account.') };
       }
     },
     [],
@@ -187,7 +219,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         await signInWithEmailAndPassword(auth, email.trim(), password);
         return { error: null };
       } catch (e: any) {
-        return { error: e?.message ?? 'Invalid email or password.' };
+        return { error: formatAuthError(e, 'Incorrect email or password.') };
       }
     },
     [],
@@ -214,7 +246,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       }
       return { error: null };
     } catch (e: any) {
-      return { error: e?.message ?? 'Google sign-in failed.' };
+      return { error: formatAuthError(e, 'Google sign-in failed.') };
     }
   }, []);
 
