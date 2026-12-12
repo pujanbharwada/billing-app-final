@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSubscription } from '../context/SubscriptionContext';
 import { useSettings } from '../context/SettingsContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import { APP_NAME } from '../config/constants';
 import { Button } from './UI';
 import { ExpiryReminder } from './ExpiryReminder';
@@ -41,12 +42,27 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const { settings, store } = useSettings();
   const { status, daysLeft } = useSubscription();
   const { lang, setLang, t, languages } = useLanguage();
+  const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  );
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const goOffline = () => setIsOffline(true);
+    const goOnline = () => setIsOffline(false);
+    window.addEventListener('offline', goOffline);
+    window.addEventListener('online', goOnline);
+    return () => {
+      window.removeEventListener('offline', goOffline);
+      window.removeEventListener('online', goOnline);
+    };
+  }, []);
 
   const isNative = Capacitor.isNativePlatform();
 
@@ -172,6 +188,22 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
         <ExpiryReminder />
 
+        {isOffline ? (
+          <div
+            style={{
+              background: 'var(--warning-soft)',
+              color: 'var(--warning)',
+              borderBottom: '1px solid var(--warning)',
+              padding: '8px 14px',
+              fontSize: 12,
+              fontWeight: 600,
+              textAlign: 'center',
+            }}
+          >
+            📡 Offline mode — changes are saved locally and will auto-sync when online
+          </div>
+        ) : null}
+
         <div
           className="page-enter"
           style={{
@@ -250,6 +282,34 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 12 }}>
+                {(
+                  [
+                    { key: 'light', label: '☀️ Light' },
+                    { key: 'dark', label: '🌙 Dark' },
+                    { key: 'auto', label: '🌓 Auto' },
+                  ] as { key: ThemeMode; label: string }[]
+                ).map(opt => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setTheme(opt.key)}
+                    style={{
+                      padding: '8px 6px',
+                      borderRadius: 10,
+                      border: `1.5px solid ${theme === opt.key ? 'var(--primary)' : 'var(--border)'}`,
+                      background: theme === opt.key ? 'var(--primary-soft)' : 'var(--surface-2)',
+                      color: theme === opt.key ? 'var(--primary)' : 'var(--text)',
+                      fontWeight: 700,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, marginBottom: 14 }}>
@@ -503,6 +563,39 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
                 <div style={{ marginBottom: 10 }}>
                   <div className="muted" style={{ fontSize: 11, marginBottom: 4 }}>
+                    🎨 Appearance
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                    {(
+                      [
+                        { key: 'light', label: '☀️ Light' },
+                        { key: 'dark', label: '🌙 Dark' },
+                        { key: 'auto', label: '🌓 Auto' },
+                      ] as { key: ThemeMode; label: string }[]
+                    ).map(opt => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setTheme(opt.key)}
+                        style={{
+                          padding: '6px 4px',
+                          borderRadius: 8,
+                          border: `1px solid ${theme === opt.key ? 'var(--primary)' : 'var(--border)'}`,
+                          background: theme === opt.key ? 'var(--primary-soft)' : 'var(--surface-2)',
+                          color: theme === opt.key ? 'var(--primary)' : 'var(--text)',
+                          fontWeight: 700,
+                          fontSize: 12,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 10 }}>
+                  <div className="muted" style={{ fontSize: 11, marginBottom: 4 }}>
                     🌐 {t('language')}
                   </div>
                   <select
@@ -561,6 +654,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         <ExpiryReminder />
+        {isOffline ? (
+          <div
+            style={{
+              background: 'var(--warning-soft)',
+              color: 'var(--warning)',
+              borderBottom: '1px solid var(--warning)',
+              padding: '8px 16px',
+              fontSize: 13,
+              fontWeight: 600,
+              textAlign: 'center',
+            }}
+          >
+            📡 Offline mode — changes are saved locally and will auto-sync when online
+          </div>
+        ) : null}
         <div
           className="page-enter"
           style={{ padding: '24px 22px', maxWidth: 1080, width: '100%', margin: '0 auto' }}

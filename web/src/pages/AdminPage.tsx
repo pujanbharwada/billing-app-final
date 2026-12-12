@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 
 import { useToast } from '../components/Toast';
 
@@ -32,14 +32,13 @@ import { APP_NAME } from '../config/constants';
 export function AdminPage() {
 
   const { user, signOut } = useAuth();
-
+  const { theme, cycleTheme } = useTheme();
   const { toast, confirm } = useToast();
-
   const [rows, setRows] = useState<AdminUserRow[]>([]);
-
   const [pendingRequests, setPendingRequests] = useState<any[]>([]);
-
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'trial' | 'active' | 'expired' | 'frozen'>('all');
 
   const load = useCallback(async () => {
     try {
@@ -124,16 +123,109 @@ export function AdminPage() {
     }
   }
 
-  const visible = rows.filter(r => r.role !== 'admin');
+  const visible = useMemo(() => rows.filter(r => r.role !== 'admin'), [rows]);
+
+  const counts = useMemo(() => {
+    let trial = 0;
+    let active = 0;
+    let expired = 0;
+    let frozen = 0;
+    for (const r of visible) {
+      const s = computeStatus(r.subscription).status;
+      if (s === 'trial') trial++;
+      else if (s === 'active') active++;
+      else if (s === 'frozen') frozen++;
+      else expired++;
+    }
+    return { total: visible.length, trial, active, expired, frozen };
+  }, [visible]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return visible.filter(r => {
+      if (q && !(r.email ?? '').toLowerCase().includes(q)) return false;
+      if (statusFilter !== 'all') {
+        const s = computeStatus(r.subscription).status;
+        if (s !== statusFilter) return false;
+      }
+      return true;
+    });
+  }, [visible, search, statusFilter]);
+
   return (
-    <div style={{ maxWidth: 860, margin: '0 auto', padding: '28px 22px' }}>
+    <div style={{ maxWidth: 860, margin: '0 auto', padding: 'calc(24px + env(safe-area-inset-top, 0px)) 18px 40px' }}>
       <div className="row spread" style={{ marginBottom: 6, flexWrap: 'wrap', gap: 10 }}>
         <h1 style={{ margin: 0 }}>🛠️ {APP_NAME} Admin</h1>
-        <Button title="Log out" variant="danger" small onClick={signOut} />
+        <div className="row gap-sm">
+          <Button
+            title={theme === 'dark' ? '🌙 Dark' : theme === 'auto' ? '🌓 Auto' : '☀️ Light'}
+            variant="ghost"
+            small
+            onClick={cycleTheme}
+          />
+          <Button title="Log out" variant="danger" small onClick={signOut} />
+        </div>
       </div>
       <p className="muted">
         Manage business accounts, approve subscription payment requests, or suspend access. Admin: {user?.email}
       </p>
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+          gap: 10,
+          marginBottom: 18,
+        }}
+      >
+        <Card style={{ padding: 12 }}>
+          <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Total Accounts</div>
+          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2 }}>{counts.total}</div>
+        </Card>
+        <Card style={{ padding: 12 }}>
+          <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Active Paid</div>
+          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2, color: 'var(--success)' }}>{counts.active}</div>
+        </Card>
+        <Card style={{ padding: 12 }}>
+          <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>On Trial</div>
+          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2, color: 'var(--warning)' }}>{counts.trial}</div>
+        </Card>
+        <Card style={{ padding: 12 }}>
+          <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>Frozen / Expired</div>
+          <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2, color: 'var(--danger)' }}>{counts.frozen + counts.expired}</div>
+        </Card>
+      </div>
+
+      <div className="row gap-sm" style={{ marginBottom: 16, flexWrap: 'wrap' }}>
+        <input
+          className="input"
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          placeholder="Search shopkeeper by email…"
+          style={{ flex: 1, minWidth: 210, margin: 0 }}
+        />
+        <div className="row gap-sm" style={{ flexWrap: 'wrap' }}>
+          {(
+            [
+              { key: 'all', label: `All (${counts.total})` },
+              { key: 'active', label: `Active (${counts.active})` },
+              { key: 'trial', label: `Trial (${counts.trial})` },
+              { key: 'expired', label: `Expired (${counts.expired})` },
+              { key: 'frozen', label: `Frozen (${counts.frozen})` },
+            ] as const
+          ).map(f => (
+            <button
+              key={f.key}
+              type="button"
+              onClick={() => setStatusFilter(f.key)}
+              className={`btn btn-sm ${statusFilter === f.key ? 'btn-primary' : 'btn-ghost'}`}
+              style={statusFilter !== f.key ? { borderColor: 'var(--border)', color: 'var(--text)' } : undefined}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
       {}
       {pendingRequests.length > 0 ? (
         <Card style={{ marginBottom: 24, borderColor: 'var(--primary)', background: 'var(--primary-soft)' }}>
@@ -193,10 +285,18 @@ export function AdminPage() {
       ) : null}
       {loading ? (
         <Spinner />
-      ) : visible.length === 0 ? (
-        <EmptyState emoji="🧑‍💼" title="No accounts yet" subtitle="When a business registers, they'll appear here." />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          emoji="🧑‍💼"
+          title={search || statusFilter !== 'all' ? 'No matching accounts' : 'No accounts yet'}
+          subtitle={
+            search || statusFilter !== 'all'
+              ? 'Try clearing your search or status filter.'
+              : "When a business registers, they'll appear here."
+          }
+        />
       ) : (
-        visible.map(item => (
+        filtered.map(item => (
           <AdminRow
             key={item.id}
             row={item}

@@ -12,8 +12,6 @@ import { getStoreConfig } from '../config/storeTypes';
 
 import { createOnlineOrder, type OnlineOrder } from '../services/onlineOrderService';
 
-import html2pdf from 'html2pdf.js';
-
 function escHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -185,7 +183,7 @@ export function PublicStorePage() {
     window.open(`https://wa.me/${phoneWithCountry}?text=${encodeURIComponent(msg)}`, '_blank');
   }
 
-  function downloadCustomerInvoicePdf(ord: OnlineOrder) {
+  async function downloadCustomerInvoicePdf(ord: OnlineOrder) {
 
     const itemRows = ord.items
       .map(
@@ -262,6 +260,7 @@ export function PublicStorePage() {
         </div>
       </body>
     </html>`;
+    const { default: html2pdf } = await import('html2pdf.js');
     html2pdf()
       .set({
         margin: 10,

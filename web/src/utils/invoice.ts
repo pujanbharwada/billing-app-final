@@ -1,5 +1,3 @@
-import html2pdf from 'html2pdf.js';
-
 import { Capacitor } from '@capacitor/core';
 
 import { Filesystem, Directory } from '@capacitor/filesystem';
@@ -207,7 +205,9 @@ function fullDoc(inner: string, title: string): string {
 
 const isNative = () => Capacitor.isNativePlatform();
 
-function pdfWorker(fileName: string) {
+async function pdfWorker(fileName: string) {
+  const mod = await import('html2pdf.js');
+  const html2pdf = mod.default;
   return html2pdf()
     .set({
       margin: 10,
@@ -220,27 +220,20 @@ function pdfWorker(fileName: string) {
         logging: false,
       },
       jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-      // Keep table rows from being sliced across page boundaries.
       pagebreak: { mode: ['avoid-all', 'css', 'legacy'] },
     });
 }
-// Build the PDF and return its raw base64 (no data-URI prefix) — used on
-// native, where we hand the bytes to the Filesystem/Share plugins.
 
 async function invoicePdfBase64(
   bill: Bill,
   items: BillItem[],
   settings?: Settings | null,
 ): Promise<string> {
-
   const fileName = safeFileName(bill.bill_number);
-
   const htmlInner = invoiceInnerHtml(bill, items, settings);
-
   const html = fullDoc(htmlInner, bill.bill_number);
-
-  const dataUri = (await pdfWorker(fileName).from(html).outputPdf('datauristring')) as string;
-
+  const worker = await pdfWorker(fileName);
+  const dataUri = (await worker.from(html).outputPdf('datauristring')) as string;
   const comma = dataUri.indexOf('base64,');
   return comma >= 0 ? dataUri.slice(comma + 'base64,'.length) : dataUri;
 }
@@ -351,18 +344,17 @@ export async function downloadInvoicePdf(
 
   const html = fullDoc(htmlInner, bill.bill_number);
   try {
-    await pdfWorker(fileName).from(html).save();
+    const worker = await pdfWorker(fileName);
+    await worker.from(html).save();
     console.log('[downloadInvoicePdf] Save complete');
   } catch (err) {
     console.error('[downloadInvoicePdf] Error occurred:', err);
-    // A remote logo that can't be fetched (CORS) can break rasterisation.
-    // Retry once without it so the invoice still downloads.
     if (!settings?.logo_url) throw err;
 
     const htmlInner2 = invoiceInnerHtml(bill, items, { ...settings, logo_url: null });
-
     const html2 = fullDoc(htmlInner2, bill.bill_number);
-    await pdfWorker(fileName).from(html2).save();
+    const worker2 = await pdfWorker(fileName);
+    await worker2.from(html2).save();
   }
 }
 // A plain-text version for sharing as a message (WhatsApp, SMS, etc.).

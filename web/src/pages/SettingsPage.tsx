@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { useSettings } from '../context/SettingsContext';
-
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme, type ThemeMode } from '../context/ThemeContext';
 
 import { useToast } from '../components/Toast';
 
@@ -45,6 +45,7 @@ export function SettingsPage() {
   const { settings, store, loading, save } = useSettings();
 
   const { lang, setLang, t, languages } = useLanguage();
+  const { theme, setTheme } = useTheme();
 
   const { toast } = useToast();
 
@@ -103,6 +104,48 @@ export function SettingsPage() {
     <div style={{ maxWidth: 680 }}>
       {!Capacitor.isNativePlatform() ? <h1 style={{ marginTop: 0 }}>{t('settings')}</h1> : null}
       {}
+      <Card style={{ marginBottom: 16 }}>
+        <h3 style={{ marginTop: 0 }}>🎨 Appearance</h3>
+        <p className="muted" style={{ marginTop: -6 }}>
+          Switch between Light mode, Dark mode, or match your device theme automatically.
+        </p>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gap: 10,
+          }}
+        >
+          {(
+            [
+              { key: 'light', icon: '☀️', label: 'Light' },
+              { key: 'dark', icon: '🌙', label: 'Dark' },
+              { key: 'auto', icon: '🌓', label: 'Auto' },
+            ] as { key: ThemeMode; icon: string; label: string }[]
+          ).map(opt => {
+            const active = opt.key === theme;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setTheme(opt.key)}
+                style={{
+                  textAlign: 'center',
+                  padding: 12,
+                  borderRadius: 'var(--radius-md)',
+                  border: `2px solid ${active ? 'var(--primary)' : 'var(--border)'}`,
+                  background: active ? 'var(--primary-soft)' : 'var(--surface)',
+                  cursor: 'pointer',
+                  color: 'var(--text)',
+                }}
+              >
+                <div style={{ fontSize: 22 }}>{opt.icon}</div>
+                <div style={{ fontWeight: 700, marginTop: 4 }}>{opt.label}</div>
+              </button>
+            );
+          })}
+        </div>
+      </Card>
       <Card style={{ marginBottom: 16 }}>
         <h3 style={{ marginTop: 0 }}>🌐 {t('language')}</h3>
         <p className="muted" style={{ marginTop: -6 }}>
