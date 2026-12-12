@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
 import { useAuth } from '../context/AuthContext';
@@ -45,6 +45,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const isNative = Capacitor.isNativePlatform();
 
@@ -60,7 +62,26 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setMoreOpen(false);
+    setMenuOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
 
   const activeNav = NAV.find(n =>
     n.end ? location.pathname === n.to : location.pathname.startsWith(n.to),
@@ -74,6 +95,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const isMoreRoute = MORE_ITEMS.some(m => location.pathname.startsWith(m.to)) || location.pathname === '/upgrade';
   const showFab = !location.pathname.startsWith('/billing') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/upgrade');
+
+  const planBadgeText =
+    status === 'trial'
+      ? `🎁 ${daysLeft}d Trial`
+      : status === 'active'
+      ? daysLeft === -1
+        ? '✨ Permanent'
+        : `✨ ${daysLeft}d Active`
+      : '⚠️ Expired';
 
   if (isNative) {
     return (
@@ -120,49 +150,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </div>
           </div>
 
-          <div className="row gap-sm" style={{ flexShrink: 0 }}>
-            <select
-              value={lang}
-              onChange={e => setLang(e.target.value as any)}
-              style={{
-                height: 34,
-                padding: '0 8px',
-                borderRadius: 10,
-                border: '1px solid var(--border)',
-                background: 'var(--surface-2)',
-                color: 'var(--text)',
-                fontWeight: 700,
-                fontSize: 12,
-              }}
-            >
-              {languages.map(l => (
-                <option key={l.key} value={l.key}>
-                  {l.flag} {l.nativeName}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => navigate('/upgrade')}
-              style={{
-                height: 34,
-                padding: '0 10px',
-                borderRadius: 999,
-                border: `1px solid ${status === 'active' ? 'var(--success)' : 'var(--warning)'}`,
-                background: status === 'active' ? 'var(--success-soft)' : 'var(--warning-soft)',
-                color: status === 'active' ? 'var(--success)' : 'var(--warning)',
-                fontSize: 11,
-                fontWeight: 800,
-                cursor: 'pointer',
-              }}
-            >
-              {status === 'active'
-                ? daysLeft === -1
-                  ? '✨ Pro'
-                  : `✨ ${daysLeft}d`
-                : `🎁 ${daysLeft}d`}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            style={{
+              height: 34,
+              padding: '0 10px',
+              borderRadius: 999,
+              border: `1px solid ${status === 'active' ? 'var(--success)' : 'var(--warning)'}`,
+              background: status === 'active' ? 'var(--success-soft)' : 'var(--warning-soft)',
+              color: status === 'active' ? 'var(--success)' : 'var(--warning)',
+              fontSize: 11,
+              fontWeight: 800,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            {planBadgeText} · ⋮
+          </button>
         </header>
 
         <ExpiryReminder />
@@ -220,7 +225,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <div className="native-sheet-backdrop" onClick={() => setMoreOpen(false)}>
             <div className="native-sheet" onClick={e => e.stopPropagation()}>
               <div className="native-sheet-handle" />
-              <div className="row spread" style={{ marginBottom: 14 }}>
+              <div className="row spread" style={{ marginBottom: 12 }}>
                 <div>
                   <div style={{ fontWeight: 800, fontSize: 17 }}>
                     {settings?.shop_name || APP_NAME}
@@ -228,12 +233,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   <div className="muted" style={{ fontSize: 12 }}>{user?.email}</div>
                 </div>
                 <span className={`badge ${status === 'active' ? 'badge-success' : 'badge-warning'}`}>
-                  {status === 'trial'
-                    ? `${daysLeft}d Trial`
-                    : daysLeft === -1
-                    ? 'Permanent'
-                    : `${daysLeft}d Active`}
+                  {planBadgeText}
                 </span>
+              </div>
+
+              <div style={{ marginBottom: 12 }}>
+                <select
+                  value={lang}
+                  onChange={e => setLang(e.target.value as any)}
+                  className="input"
+                  style={{ height: 42 }}
+                >
+                  {languages.map(l => (
+                    <option key={l.key} value={l.key}>
+                      🌐 {l.flag} {l.nativeName} ({l.label})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, marginBottom: 14 }}>
@@ -293,10 +309,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
         width: 'var(--sidebar-w)',
         background: 'var(--surface)',
         borderRight: '1px solid var(--border)',
-        padding: '20px 14px',
+        padding: '16px 12px',
         display: 'flex',
         flexDirection: 'column',
-        gap: 6,
+        gap: 4,
         height: '100vh',
         position: 'sticky',
         top: 0,
@@ -307,7 +323,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           display: 'flex',
           alignItems: 'center',
           gap: 10,
-          padding: '4px 10px 18px',
+          padding: '4px 10px 14px',
         }}
       >
         {settings?.logo_url ? (
@@ -350,7 +366,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             display: 'flex',
             alignItems: 'center',
             gap: 12,
-            padding: '11px 14px',
+            padding: '10px 14px',
             borderRadius: 'var(--radius-md)',
             fontWeight: 600,
             color: isActive ? 'var(--primary)' : 'var(--text)',
@@ -361,76 +377,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
           {t(n.labelKey)}
         </NavLink>
       ))}
-      <div style={{ flex: 1 }} />
-      <div
-        style={{
-          background: status === 'trial' ? 'var(--warning-soft)' : status === 'active' ? 'var(--success-soft)' : 'var(--danger-soft)',
-          border: `1px solid ${status === 'trial' ? 'var(--warning)' : status === 'active' ? 'var(--success)' : 'var(--danger)'}`,
-          padding: '10px 12px',
-          borderRadius: 'var(--radius-md)',
-          marginBottom: 12,
-          fontSize: 12,
-        }}
-      >
-        <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: status === 'trial' ? 'var(--warning)' : status === 'active' ? 'var(--success)' : 'var(--danger)' }}>
-          <span>{status === 'trial' ? `🎁 ${t('freeTrial')}` : status === 'active' ? '✨ Active Plan' : '⚠️ Trial Expired'}</span>
-        </div>
-        <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>
-          {status === 'trial'
-            ? `${daysLeft} ${t('daysRemaining')}`
-            : daysLeft === -1
-            ? 'Permanent Access'
-            : `${daysLeft} ${t('daysRemaining')}`}
-        </div>
-        <button
-          onClick={() => {
-            setDrawerOpen(false);
-            navigate('/upgrade');
-          }}
-          style={{
-            marginTop: 8,
-            width: '100%',
-            padding: '6px 10px',
-            borderRadius: 6,
-            border: 'none',
-            background: 'var(--primary)',
-            color: '#fff',
-            fontWeight: 700,
-            fontSize: 12,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 4,
-          }}
-        >
-          ⚡ Upgrade Plan
-        </button>
-      </div>
-      <div
-        style={{
-          borderTop: '1px solid var(--border)',
-          paddingTop: 14,
-          fontSize: 13,
-        }}
-      >
-        <div className="muted" style={{ marginBottom: 4 }}>
-          {t('signedInAs')}
-        </div>
-        <div
-          style={{
-            fontWeight: 600,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {user?.email}
-        </div>
-        <div style={{ marginTop: 12 }}>
-          <Button title={t('logOut')} variant="ghost" small block onClick={signOut} />
-        </div>
-      </div>
     </aside>
   );
 
@@ -457,7 +403,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 12,
-            padding: '14px 22px',
+            padding: '12px 22px',
             borderBottom: '1px solid var(--border)',
             background: 'var(--surface)',
             position: 'sticky',
@@ -474,52 +420,144 @@ export function Layout({ children }: { children: React.ReactNode }) {
               ☰
             </button>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <select
-              value={lang}
-              onChange={e => setLang(e.target.value as any)}
-              style={{
-                height: 36,
-                padding: '0 10px',
-                borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--border)',
-                background: 'var(--surface)',
-                color: 'var(--text)',
-                fontWeight: 600,
-                fontSize: 13,
-                cursor: 'pointer',
+          <div ref={menuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span
+              onClick={() => {
+                setMenuOpen(false);
+                navigate('/upgrade');
               }}
+              className={`badge ${status === 'active' ? 'badge-success' : status === 'trial' ? 'badge-warning' : 'badge-danger'}`}
+              style={{ cursor: 'pointer' }}
+              title="View subscription plan"
             >
-              {languages.map(l => (
-                <option key={l.key} value={l.key}>
-                  {l.flag} {l.nativeName}
-                </option>
-              ))}
-            </select>
+              {planBadgeText}
+            </span>
             <button
-              onClick={() => navigate('/upgrade')}
-              className="btn btn-sm"
+              type="button"
+              onClick={() => setMenuOpen(o => !o)}
+              className="btn btn-ghost btn-sm"
               style={{
-                background: 'var(--warning-soft)',
-                color: 'var(--warning)',
-                border: '1px solid var(--warning)',
-                fontWeight: 700,
+                borderColor: 'var(--border)',
+                color: 'var(--text)',
+                background: menuOpen ? 'var(--surface-2)' : 'var(--surface)',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 5,
-                cursor: 'pointer',
+                gap: 8,
+                fontWeight: 700,
               }}
             >
-              ⚡ Upgrade Plan
+              <span>⋮ More Options</span>
+              <span style={{ fontSize: 11, opacity: 0.7 }}>{menuOpen ? '▲' : '▼'}</span>
             </button>
-            <a
-              href="/BusinessSathi.apk"
-              download="BusinessSathi.apk"
-              className="btn btn-secondary btn-sm"
-              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
-            >
-              📲 {t('downloadOurApp')}
-            </a>
+
+            {menuOpen ? (
+              <div
+                className="card page-enter"
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 8px)',
+                  right: 0,
+                  width: 280,
+                  padding: 14,
+                  boxShadow: 'var(--shadow-lg)',
+                  zIndex: 100,
+                }}
+              >
+                <div
+                  style={{
+                    paddingBottom: 10,
+                    marginBottom: 10,
+                    borderBottom: '1px solid var(--border)',
+                  }}
+                >
+                  <div className="muted" style={{ fontSize: 11 }}>{t('signedInAs')}</div>
+                  <div
+                    style={{
+                      fontWeight: 700,
+                      fontSize: 13,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      marginTop: 2,
+                    }}
+                  >
+                    {user?.email}
+                  </div>
+                  <div
+                    style={{
+                      marginTop: 6,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: status === 'active' ? 'var(--success)' : status === 'trial' ? 'var(--warning)' : 'var(--danger)',
+                    }}
+                  >
+                    {status === 'trial'
+                      ? `🎁 ${t('freeTrial')} · ${daysLeft} ${t('daysRemaining')}`
+                      : status === 'active'
+                      ? daysLeft === -1
+                        ? '✨ Active Plan · Permanent Access'
+                        : `✨ Active Plan · ${daysLeft} ${t('daysRemaining')}`
+                      : '⚠️ Trial Expired'}
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 10 }}>
+                  <div className="muted" style={{ fontSize: 11, marginBottom: 4 }}>
+                    🌐 {t('language')}
+                  </div>
+                  <select
+                    value={lang}
+                    onChange={e => setLang(e.target.value as any)}
+                    className="input"
+                    style={{ height: 36, fontSize: 13, padding: '0 10px' }}
+                  >
+                    {languages.map(l => (
+                      <option key={l.key} value={l.key}>
+                        {l.flag} {l.nativeName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      navigate('/upgrade');
+                    }}
+                    className="btn btn-sm btn-block"
+                    style={{
+                      background: 'var(--warning-soft)',
+                      color: 'var(--warning)',
+                      border: '1px solid var(--warning)',
+                      fontWeight: 700,
+                    }}
+                  >
+                    ⚡ Upgrade Plan
+                  </button>
+                  <a
+                    href="/BusinessSathi.apk"
+                    download="BusinessSathi.apk"
+                    onClick={() => setMenuOpen(false)}
+                    className="btn btn-secondary btn-sm btn-block"
+                    style={{ textDecoration: 'none', fontWeight: 700 }}
+                  >
+                    📲 {t('downloadOurApp')}
+                  </a>
+                  <Button
+                    title={t('logOut')}
+                    variant="danger"
+                    small
+                    block
+                    onClick={() => {
+                      setMenuOpen(false);
+                      signOut();
+                    }}
+                  />
+                </div>
+              </div>
+            ) : null}
           </div>
         </header>
         <ExpiryReminder />
