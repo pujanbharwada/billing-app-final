@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-
 import { useNavigate } from 'react-router-dom';
-
+import { Capacitor } from '@capacitor/core';
 import { useAuth } from '../context/AuthContext';
 
 import { useToast } from '../components/Toast';
@@ -117,14 +116,14 @@ export function OnlineOrdersPage() {
   }
   return (
     <div style={{ maxWidth: 800 }}>
-      <div className="row spread" style={{ marginBottom: 16 }}>
+      <div className="row spread" style={{ marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
         <div>
-          <h1 style={{ margin: 0 }}>🛍️ Online Orders</h1>
-          <p className="muted" style={{ margin: 0, marginTop: 2 }}>
+          {!Capacitor.isNativePlatform() ? <h1 style={{ margin: 0 }}>🛍️ Online Orders</h1> : null}
+          <p className="muted" style={{ margin: 0, marginTop: 2, fontSize: 13 }}>
             Customer orders placed through your public store catalog. Completed orders auto-delete in 5 minutes!
           </p>
         </div>
-        <Button title="🔄 Refresh Orders" variant="ghost" onClick={loadOrders} />
+        <Button title="🔄 Refresh Orders" variant="ghost" small={Capacitor.isNativePlatform()} onClick={loadOrders} />
       </div>
       {loading ? (
         <Spinner text="Loading incoming orders..." />

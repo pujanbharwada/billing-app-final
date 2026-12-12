@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { Capacitor } from '@capacitor/core';
 
 type Variant = 'primary' | 'secondary' | 'danger' | 'ghost';
 
@@ -135,14 +136,38 @@ export function Modal({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const isNative = Capacitor.isNativePlatform();
+
   useEffect(() => {
     if (!open) return;
 
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onBack = (e: Event) => {
+      e.preventDefault();
+      onClose();
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('app:back', onBack);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('app:back', onBack);
+    };
   }, [open, onClose]);
+
   if (!open) return null;
+
+  if (isNative) {
+    return (
+      <div className="native-sheet-backdrop" onClick={onClose}>
+        <div className="native-sheet" onClick={e => e.stopPropagation()}>
+          <div className="native-sheet-handle" />
+          <h3 style={{ marginTop: 0, marginBottom: 14 }}>{title}</h3>
+          {children}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       onClick={onClose}

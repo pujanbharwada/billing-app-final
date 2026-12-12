@@ -1,4 +1,7 @@
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import { useAuth } from './context/AuthContext';
 import {
   SubscriptionProvider,
@@ -52,6 +55,26 @@ function UserApp() {
 export function App() {
   const { user, isAdmin, initializing, profileLoading } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const listener = CapacitorApp.addListener('backButton', () => {
+      const ev = new CustomEvent('app:back', { cancelable: true });
+      const handled = !window.dispatchEvent(ev);
+      if (handled) return;
+
+      if (location.pathname === '/' || location.pathname === '/login') {
+        CapacitorApp.exitApp();
+      } else {
+        navigate(-1);
+      }
+    });
+    return () => {
+      listener.then(h => h.remove()).catch(() => {});
+    };
+  }, [location.pathname, navigate]);
+
   if (!isFirebaseConfigured) return <NotConfiguredPage />;
   if (initializing) return <Spinner text="Starting…" />;
   if (location.pathname === '/mobile-auth') {

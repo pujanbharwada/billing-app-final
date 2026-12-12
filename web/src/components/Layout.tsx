@@ -1,21 +1,12 @@
-import { useState } from 'react';
-
-import { NavLink, useNavigate } from 'react-router-dom';
-
+import { useEffect, useState } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
-
 import { useAuth } from '../context/AuthContext';
-
 import { useSubscription } from '../context/SubscriptionContext';
-
 import { useSettings } from '../context/SettingsContext';
-
 import { useLanguage } from '../context/LanguageContext';
-
 import { APP_NAME } from '../config/constants';
-
 import { Button } from './UI';
-
 import { ExpiryReminder } from './ExpiryReminder';
 
 type NavItem = { to: string; labelKey: string; icon: string; end?: boolean };
@@ -31,19 +22,270 @@ const NAV: NavItem[] = [
   { to: '/settings', labelKey: 'settings', icon: '⚙️' },
 ];
 
+const NATIVE_TABS: NavItem[] = [
+  { to: '/', labelKey: 'dashboard', icon: '🏠', end: true },
+  { to: '/billing', labelKey: 'newBill', icon: '🧾' },
+  { to: '/online-orders', labelKey: 'onlineOrders', icon: '🛍️' },
+  { to: '/items', labelKey: 'items', icon: '📦' },
+];
+
+const MORE_ITEMS: NavItem[] = [
+  { to: '/customers', labelKey: 'customers', icon: '👥' },
+  { to: '/inventory', labelKey: 'inventory', icon: '📊' },
+  { to: '/history', labelKey: 'billHistory', icon: '🗂️' },
+  { to: '/settings', labelKey: 'settings', icon: '⚙️' },
+];
+
 export function Layout({ children }: { children: React.ReactNode }) {
-
   const { user, signOut } = useAuth();
-
   const { settings, store } = useSettings();
-
   const { status, daysLeft } = useSubscription();
-
   const { lang, setLang, t, languages } = useLanguage();
-
   const navigate = useNavigate();
-
+  const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const isNative = Capacitor.isNativePlatform();
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onBack = (e: Event) => {
+      e.preventDefault();
+      setMoreOpen(false);
+    };
+    window.addEventListener('app:back', onBack);
+    return () => window.removeEventListener('app:back', onBack);
+  }, [moreOpen]);
+
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [location.pathname]);
+
+  const activeNav = NAV.find(n =>
+    n.end ? location.pathname === n.to : location.pathname.startsWith(n.to),
+  );
+  const nativeTitle =
+    location.pathname === '/upgrade'
+      ? 'Upgrade Plan'
+      : activeNav
+      ? t(activeNav.labelKey)
+      : settings?.shop_name || APP_NAME;
+
+  const isMoreRoute = MORE_ITEMS.some(m => location.pathname.startsWith(m.to)) || location.pathname === '/upgrade';
+  const showFab = !location.pathname.startsWith('/billing') && !location.pathname.startsWith('/settings') && !location.pathname.startsWith('/upgrade');
+
+  if (isNative) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+        <header className="native-topbar">
+          <div className="row gap-sm" style={{ minWidth: 0, flex: 1 }}>
+            {settings?.logo_url ? (
+              <img
+                src={settings.logo_url}
+                alt=""
+                style={{ width: 34, height: 34, borderRadius: 9, objectFit: 'cover', flexShrink: 0 }}
+              />
+            ) : (
+              <img
+                src="/icon.png"
+                alt={APP_NAME}
+                style={{ width: 34, height: 34, borderRadius: 9, objectFit: 'cover', flexShrink: 0 }}
+              />
+            )}
+            <div style={{ minWidth: 0 }}>
+              <div
+                style={{
+                  fontSize: 17,
+                  fontWeight: 800,
+                  lineHeight: 1.2,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {nativeTitle}
+              </div>
+              <div
+                className="muted"
+                style={{
+                  fontSize: 11,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {settings?.shop_name || APP_NAME} · {store.label}
+              </div>
+            </div>
+          </div>
+
+          <div className="row gap-sm" style={{ flexShrink: 0 }}>
+            <select
+              value={lang}
+              onChange={e => setLang(e.target.value as any)}
+              style={{
+                height: 34,
+                padding: '0 8px',
+                borderRadius: 10,
+                border: '1px solid var(--border)',
+                background: 'var(--surface-2)',
+                color: 'var(--text)',
+                fontWeight: 700,
+                fontSize: 12,
+              }}
+            >
+              {languages.map(l => (
+                <option key={l.key} value={l.key}>
+                  {l.flag} {l.nativeName}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => navigate('/upgrade')}
+              style={{
+                height: 34,
+                padding: '0 10px',
+                borderRadius: 999,
+                border: `1px solid ${status === 'active' ? 'var(--success)' : 'var(--warning)'}`,
+                background: status === 'active' ? 'var(--success-soft)' : 'var(--warning-soft)',
+                color: status === 'active' ? 'var(--success)' : 'var(--warning)',
+                fontSize: 11,
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              {status === 'active'
+                ? daysLeft === -1
+                  ? '✨ Pro'
+                  : `✨ ${daysLeft}d`
+                : `🎁 ${daysLeft}d`}
+            </button>
+          </div>
+        </header>
+
+        <ExpiryReminder />
+
+        <div
+          className="page-enter"
+          style={{
+            flex: 1,
+            padding: '14px 14px calc(92px + env(safe-area-inset-bottom, 0px))',
+            width: '100%',
+          }}
+        >
+          {children}
+        </div>
+
+        {showFab ? (
+          <button
+            type="button"
+            className="native-fab"
+            onClick={() => navigate('/billing')}
+            aria-label="New Bill"
+          >
+            +
+          </button>
+        ) : null}
+
+        <nav className="native-bottom-nav">
+          {NATIVE_TABS.map(tab => {
+            const active = tab.end
+              ? location.pathname === tab.to
+              : location.pathname.startsWith(tab.to);
+            return (
+              <button
+                key={tab.to}
+                type="button"
+                className={`native-tab ${active ? 'active' : ''}`}
+                onClick={() => navigate(tab.to)}
+              >
+                <span className="native-tab-icon">{tab.icon}</span>
+                <span>{t(tab.labelKey)}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className={`native-tab ${moreOpen || isMoreRoute ? 'active' : ''}`}
+            onClick={() => setMoreOpen(true)}
+          >
+            <span className="native-tab-icon">☰</span>
+            <span>More</span>
+          </button>
+        </nav>
+
+        {moreOpen ? (
+          <div className="native-sheet-backdrop" onClick={() => setMoreOpen(false)}>
+            <div className="native-sheet" onClick={e => e.stopPropagation()}>
+              <div className="native-sheet-handle" />
+              <div className="row spread" style={{ marginBottom: 14 }}>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: 17 }}>
+                    {settings?.shop_name || APP_NAME}
+                  </div>
+                  <div className="muted" style={{ fontSize: 12 }}>{user?.email}</div>
+                </div>
+                <span className={`badge ${status === 'active' ? 'badge-success' : 'badge-warning'}`}>
+                  {status === 'trial'
+                    ? `${daysLeft}d Trial`
+                    : daysLeft === -1
+                    ? 'Permanent'
+                    : `${daysLeft}d Active`}
+                </span>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, marginBottom: 14 }}>
+                {MORE_ITEMS.map(item => (
+                  <button
+                    key={item.to}
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      navigate(item.to);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '14px 12px',
+                      borderRadius: 12,
+                      border: '1px solid var(--border)',
+                      background: location.pathname.startsWith(item.to)
+                        ? 'var(--primary-soft)'
+                        : 'var(--surface-2)',
+                      color: location.pathname.startsWith(item.to)
+                        ? 'var(--primary)'
+                        : 'var(--text)',
+                      fontWeight: 700,
+                      fontSize: 14,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span style={{ fontSize: 20 }}>{item.icon}</span>
+                    <span>{t(item.labelKey)}</span>
+                  </button>
+                ))}
+              </div>
+
+              <Button
+                title="⚡ Upgrade / Extend Plan"
+                block
+                onClick={() => {
+                  setMoreOpen(false);
+                  navigate('/upgrade');
+                }}
+              />
+              <div style={{ marginTop: 10 }}>
+                <Button title={t('logOut')} variant="danger" block onClick={signOut} />
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   const sidebar = (
     <aside
@@ -120,7 +362,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </NavLink>
       ))}
       <div style={{ flex: 1 }} />
-      {}
       <div
         style={{
           background: status === 'trial' ? 'var(--warning-soft)' : status === 'active' ? 'var(--success-soft)' : 'var(--danger-soft)',
@@ -192,11 +433,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </div>
     </aside>
   );
+
   return (
     <div style={{ display: 'flex', minHeight: '100vh' }}>
-      {}
       <div className="sidebar-desktop">{sidebar}</div>
-      {}
       {drawerOpen ? (
         <div
           onClick={() => setDrawerOpen(false)}
@@ -211,7 +451,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
       ) : null}
       <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-        {}
         <header
           style={{
             display: 'flex',
@@ -236,7 +475,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {}
             <select
               value={lang}
               onChange={e => setLang(e.target.value as any)}
@@ -274,16 +512,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
             >
               ⚡ Upgrade Plan
             </button>
-            {!Capacitor.isNativePlatform() ? (
-              <a
-                href="/BusinessSathi.apk"
-                download="BusinessSathi.apk"
-                className="btn btn-secondary btn-sm"
-                style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
-              >
-                📲 {t('downloadOurApp')}
-              </a>
-            ) : null}
+            <a
+              href="/BusinessSathi.apk"
+              download="BusinessSathi.apk"
+              className="btn btn-secondary btn-sm"
+              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
+            >
+              📲 {t('downloadOurApp')}
+            </a>
           </div>
         </header>
         <ExpiryReminder />

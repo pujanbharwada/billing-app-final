@@ -198,3 +198,291 @@ button { font-family: inherit; }
     padding: 15mm;
   }
 }
+
+/* Native Android app presentation */
+html.native-app,
+html.native-app body {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+html.native-app input,
+html.native-app textarea,
+html.native-app select,
+html.native-app [contenteditable] {
+  user-select: text;
+  -webkit-user-select: text;
+  font-size: 16px;
+}
+
+html.native-app .btn {
+  min-height: 46px;
+  border-radius: 12px;
+}
+
+html.native-app .btn-sm {
+  min-height: 38px;
+  border-radius: 10px;
+}
+
+html.native-app .btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+html.native-app .card {
+  border-radius: 14px;
+  padding: 15px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+}
+
+html.native-app h1 {
+  font-size: 22px;
+}
+
+.native-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 50;
+}
+
+.native-bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding: 6px 4px calc(8px + env(safe-area-inset-bottom, 0px));
+  z-index: 70;
+  box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.06);
+}
+
+.native-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 2px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 10px;
+}
+
+.native-tab.active {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.native-tab-icon {
+  font-size: 20px;
+  line-height: 1.1;
+  padding: 2px 12px;
+  border-radius: 999px;
+  transition: background 0.15s ease;
+}
+
+.native-tab.active .native-tab-icon {
+  background: var(--primary-soft);
+}
+
+.native-fab {
+  position: fixed;
+  right: 18px;
+  bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  border: none;
+  background: var(--primary);
+  color: #fff;
+  font-size: 28px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.35);
+  z-index: 65;
+  cursor: pointer;
+}
+
+.native-fab:active {
+  transform: scale(0.95);
+}
+
+.native-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 120;
+  animation: sheetFade 0.16s ease;
+}
+
+.native-sheet {
+  width: 100%;
+  max-height: 86vh;
+  overflow-y: auto;
+  background: var(--surface);
+  border-radius: 22px 22px 0 0;
+  padding: 10px 18px calc(22px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.2);
+  animation: sheetUp 0.2s ease;
+}
+
+.native-sheet-handle {
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  margin: 0 auto 14px;
+}
+
+@keyframes sheetUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@keyframes sheetFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+html.native-app .kpi-grid {
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+html.native-app .kpi-grid > :first-child {
+  grid-column: 1 / -1;
+}
+
+html.native-app .dash-grid {
+  grid-template-columns: 1fr !important;
+  gap: 12px;
+}
+
+.native-quick-actions {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 14px;
+  scrollbar-width: none;
+}
+
+.native-quick-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.native-quick-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.native-quick-chip.primary {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+.billing-line-grid {
+  display: grid;
+  gap: 10px;
+}
+
+html.native-app .billing-line-grid {
+  grid-template-columns: repeat(2, 1fr) !important;
+}
+
+.billing-sticky-checkout {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  z-index: 60;
+  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+}
+
+html.native-app .native-toast-stack {
+  top: calc(14px + env(safe-area-inset-top, 0px)) !important;
+  bottom: auto !important;
+  left: 16px !important;
+  right: 16px !important;
+  max-width: none !important;
+}
+
+html.native-app .auth-container {
+  background: var(--surface) !important;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+html.native-app .auth-mobile-header {
+  background: transparent;
+  color: var(--text);
+  padding: 28px 20px 12px;
+}
+
+html.native-app .auth-mobile-logo-box {
+  box-shadow: none;
+  border: 1px solid var(--border);
+  padding: 12px 22px;
+}
+
+html.native-app .auth-mobile-tagline {
+  color: var(--text-muted);
+}
+
+html.native-app .auth-form-card {
+  border: none;
+  box-shadow: none;
+  padding: 16px 20px 28px;
+}
+
+html.native-app .auth-card-logo {
+  display: none;
+}

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-
 import { useNavigate } from 'react-router-dom';
-
+import { Capacitor } from '@capacitor/core';
 import { useToast } from '../components/Toast';
 
 import { Button, Card, EmptyState, Spinner, Modal, TextField } from '../components/UI';
@@ -107,7 +106,7 @@ export function InventoryPage() {
   return (
     <div>
       <div className="row spread" style={{ marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
-        <h1 style={{ margin: 0 }}>Inventory</h1>
+        {!Capacitor.isNativePlatform() ? <h1 style={{ margin: 0 }}>Inventory</h1> : <span />}
         <Button title="Manage items" variant="ghost" small onClick={() => navigate('/items')} />
       </div>
       {}

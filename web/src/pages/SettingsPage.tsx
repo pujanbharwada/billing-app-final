@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-
+import { Capacitor } from '@capacitor/core';
 import { useSettings } from '../context/SettingsContext';
 
 import { useLanguage } from '../context/LanguageContext';
@@ -101,7 +101,7 @@ export function SettingsPage() {
   if (loading) return <Spinner text="Loading settings…" />;
   return (
     <div style={{ maxWidth: 680 }}>
-      <h1 style={{ marginTop: 0 }}>{t('settings')}</h1>
+      {!Capacitor.isNativePlatform() ? <h1 style={{ marginTop: 0 }}>{t('settings')}</h1> : null}
       {}
       <Card style={{ marginBottom: 16 }}>
         <h3 style={{ marginTop: 0 }}>🌐 {t('language')}</h3>

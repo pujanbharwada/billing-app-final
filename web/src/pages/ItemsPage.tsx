@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-
+import { Capacitor } from '@capacitor/core';
 import { useAuth } from '../context/AuthContext';
 
 import { useSubscription } from '../context/SubscriptionContext';
@@ -308,11 +308,11 @@ export function ItemsPage() {
   }
   return (
     <div>
-      <div className="row spread" style={{ marginBottom: 16 }}>
-        <h1 style={{ margin: 0 }}>Items</h1>
-        <div className="row gap-sm">
-          <Button title="⬆ Import CSV" variant="ghost" onClick={() => setImportOpen(true)} />
-          <Button title="+ Add item" onClick={openAdd} />
+      <div className="row spread" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
+        {!Capacitor.isNativePlatform() ? <h1 style={{ margin: 0 }}>Items</h1> : <span />}
+        <div className="row gap-sm" style={Capacitor.isNativePlatform() ? { width: '100%', justifyContent: 'space-between' } : undefined}>
+          <Button title="⬆ Import CSV" variant="ghost" small={Capacitor.isNativePlatform()} onClick={() => setImportOpen(true)} />
+          <Button title="+ Add item" small={Capacitor.isNativePlatform()} onClick={openAdd} />
         </div>
       </div>
       <StorefrontUnlockCard itemCount={totalItemCount} />

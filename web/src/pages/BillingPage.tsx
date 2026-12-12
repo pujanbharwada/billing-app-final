@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-
 import { useNavigate, useSearchParams } from 'react-router-dom';
-
+import { Capacitor } from '@capacitor/core';
 import { useAuth } from '../context/AuthContext';
 
 import { useSubscription } from '../context/SubscriptionContext';
@@ -361,14 +360,18 @@ export function BillingPage() {
   if (loading) return <Spinner text="Loading bill…" />;
   return (
     <div style={{ maxWidth: 760 }}>
-      <div className="row spread" style={{ marginBottom: 12 }}>
-        <h1 style={{ margin: 0 }}>
-          {store.emoji} {editingBillId ? 'Edit Bill' : 'New Bill'}
-        </h1>
-        {editingBillId ? (
-          <Button title="Start new" variant="ghost" small onClick={startNew} />
-        ) : null}
-      </div>
+      {(!Capacitor.isNativePlatform() || editingBillId) ? (
+        <div className="row spread" style={{ marginBottom: 12 }}>
+          {!Capacitor.isNativePlatform() ? (
+            <h1 style={{ margin: 0 }}>
+              {store.emoji} {editingBillId ? 'Edit Bill' : 'New Bill'}
+            </h1>
+          ) : <span />}
+          {editingBillId ? (
+            <Button title="Start new" variant="ghost" small onClick={startNew} />
+          ) : null}
+        </div>
+      ) : null}
       {!isUsable ? (
         <Card
           style={{
@@ -593,12 +596,11 @@ export function BillingPage() {
               </div>
             ) : null}
             <div
+              className="billing-line-grid"
               style={{
-                display: 'grid',
                 gridTemplateColumns: store.lineDiscount
                   ? '1fr 1fr 1fr 1.2fr'
                   : '1fr 1fr 1.2fr',
-                gap: 10,
               }}
             >
               <div>
@@ -732,13 +734,32 @@ export function BillingPage() {
           </strong>
         </div>
       </Card>
-      <div style={{ marginTop: 18 }}>
-        <Button
-          title={editingBillId ? 'Update Bill' : 'Generate Bill'}
-          block
-          loading={saving}
-          onClick={handleSubmit}
-        />
+      <div style={{ marginTop: 18, marginBottom: Capacitor.isNativePlatform() ? 76 : 0 }}>
+        {Capacitor.isNativePlatform() ? (
+          <div className="billing-sticky-checkout">
+            <div>
+              <div className="muted" style={{ fontSize: 11, fontWeight: 700 }}>GRAND TOTAL</div>
+              <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--primary)' }}>
+                {formatCurrency(grandTotal)}
+              </div>
+            </div>
+            <div style={{ minWidth: 165 }}>
+              <Button
+                title={editingBillId ? 'Update Bill' : 'Generate Bill'}
+                block
+                loading={saving}
+                onClick={handleSubmit}
+              />
+            </div>
+          </div>
+        ) : (
+          <Button
+            title={editingBillId ? 'Update Bill' : 'Generate Bill'}
+            block
+            loading={saving}
+            onClick={handleSubmit}
+          />
+        )}
       </div>
     </div>
   );

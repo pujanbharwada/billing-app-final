@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-
+import { Capacitor } from '@capacitor/core';
 import { useAuth } from '../context/AuthContext';
 
 import { useDebounce } from '../hooks/useDebounce';
@@ -127,9 +127,9 @@ export function CustomersPage() {
   }
   return (
     <div>
-      <div className="row spread" style={{ marginBottom: 16 }}>
-        <h1 style={{ margin: 0 }}>Customers</h1>
-        <Button title="+ Add customer" onClick={openAdd} />
+      <div className="row spread" style={{ marginBottom: 14 }}>
+        {!Capacitor.isNativePlatform() ? <h1 style={{ margin: 0 }}>Customers</h1> : <span />}
+        <Button title="+ Add customer" block={Capacitor.isNativePlatform()} onClick={openAdd} />
       </div>
       <input
         className="input"

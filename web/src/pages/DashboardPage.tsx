@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-
 import { useNavigate } from 'react-router-dom';
-
+import { Capacitor } from '@capacitor/core';
 import { useAuth } from '../context/AuthContext';
 
 import { useSubscription } from '../context/SubscriptionContext';
@@ -73,16 +72,37 @@ export function DashboardPage() {
     Math.ceil((new Date(iso + 'T00:00:00').getTime() - Date.now()) / 86400000);
 
   const maxDay = stats ? Math.max(1, ...stats.last7.map(d => d.total)) : 1;
+  const isNative = Capacitor.isNativePlatform();
   return (
     <div>
-      <div className="row spread" style={{ alignItems: 'center', marginBottom: 16 }}>
-        <div>
-          <h1 style={{ margin: 0 }}>{t('dashboard')}</h1>
-          <p className="muted" style={{ margin: 0, marginTop: 2 }}>
-            Welcome back, {user?.email}
-          </p>
+      {!isNative ? (
+        <div className="row spread" style={{ alignItems: 'center', marginBottom: 16 }}>
+          <div>
+            <h1 style={{ margin: 0 }}>{t('dashboard')}</h1>
+            <p className="muted" style={{ margin: 0, marginTop: 2 }}>
+              Welcome back, {user?.email}
+            </p>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="native-quick-actions">
+          <button type="button" className="native-quick-chip primary" onClick={() => navigate('/billing')}>
+            🧾 + {t('newBill')}
+          </button>
+          <button type="button" className="native-quick-chip" onClick={() => navigate('/online-orders')}>
+            🛍️ {t('onlineOrders')}
+          </button>
+          <button type="button" className="native-quick-chip" onClick={() => navigate('/items')}>
+            📦 {t('items')}
+          </button>
+          <button type="button" className="native-quick-chip" onClick={() => navigate('/inventory')}>
+            📊 {t('inventory')}
+          </button>
+          <button type="button" className="native-quick-chip" onClick={() => navigate('/customers')}>
+            👥 {t('customers')}
+          </button>
+        </div>
+      )}
       {}
       {store.expiryAlerts && expiring.length > 0 ? (
         <Card
@@ -179,14 +199,7 @@ export function DashboardPage() {
       ) : stats ? (
         <>
           {}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-              gap: 14,
-              marginBottom: 18,
-            }}
-          >
+          <div className="kpi-grid">
             <Kpi label={t('totalRevenue')} value={formatCurrency(stats.revenueTotal)} accent />
             <Kpi label={t('monthlyRevenue')} value={formatCurrency(stats.revenueThisMonth)} />
             <Kpi label={t('totalBills')} value={String(stats.bills)} />

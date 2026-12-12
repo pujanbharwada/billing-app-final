@@ -2,10 +2,11 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useState,
 } from 'react';
-
+import { Capacitor } from '@capacitor/core';
 import { Button } from './UI';
 
 type ToastKind = 'info' | 'success' | 'error';
@@ -58,6 +59,19 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     setConfirmState(null);
   }
 
+  useEffect(() => {
+    if (!confirmState) return;
+    const onBack = (e: Event) => {
+      e.preventDefault();
+      confirmState.resolve(false);
+      setConfirmState(null);
+    };
+    window.addEventListener('app:back', onBack);
+    return () => window.removeEventListener('app:back', onBack);
+  }, [confirmState]);
+
+  const isNative = Capacitor.isNativePlatform();
+
   const kindColor: Record<ToastKind, string> = {
     info: 'var(--primary)',
     success: 'var(--success)',
@@ -66,8 +80,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <Ctx.Provider value={{ toast, confirm }}>
       {children}
-      {}
       <div
+        className="native-toast-stack"
         style={{
           position: 'fixed',
           bottom: 20,
@@ -93,48 +107,75 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           </div>
         ))}
       </div>
-      {}
       {confirmState ? (
-        <div
-          onClick={() => closeConfirm(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.45)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-            zIndex: 300,
-          }}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            className="card page-enter"
-            style={{ width: '100%', maxWidth: 420, boxShadow: 'var(--shadow-lg)' }}
-          >
-            <h3 style={{ marginTop: 0 }}>{confirmState.title}</h3>
-            {confirmState.message ? (
-              <p className="muted" style={{ whiteSpace: 'pre-line' }}>
-                {confirmState.message}
-              </p>
-            ) : null}
-            <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
-              <Button
-                title="Cancel"
-                variant="ghost"
-                block
-                onClick={() => closeConfirm(false)}
-              />
-              <Button
-                title="Confirm"
-                variant={confirmState.danger ? 'danger' : 'primary'}
-                block
-                onClick={() => closeConfirm(true)}
-              />
+        isNative ? (
+          <div className="native-sheet-backdrop" style={{ zIndex: 300 }} onClick={() => closeConfirm(false)}>
+            <div className="native-sheet" onClick={e => e.stopPropagation()}>
+              <div className="native-sheet-handle" />
+              <h3 style={{ marginTop: 0, marginBottom: 8 }}>{confirmState.title}</h3>
+              {confirmState.message ? (
+                <p className="muted" style={{ whiteSpace: 'pre-line', marginTop: 0 }}>
+                  {confirmState.message}
+                </p>
+              ) : null}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 18 }}>
+                <Button
+                  title="Confirm"
+                  variant={confirmState.danger ? 'danger' : 'primary'}
+                  block
+                  onClick={() => closeConfirm(true)}
+                />
+                <Button
+                  title="Cancel"
+                  variant="ghost"
+                  block
+                  onClick={() => closeConfirm(false)}
+                />
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div
+            onClick={() => closeConfirm(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(0,0,0,0.45)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 20,
+              zIndex: 300,
+            }}
+          >
+            <div
+              onClick={e => e.stopPropagation()}
+              className="card page-enter"
+              style={{ width: '100%', maxWidth: 420, boxShadow: 'var(--shadow-lg)' }}
+            >
+              <h3 style={{ marginTop: 0 }}>{confirmState.title}</h3>
+              {confirmState.message ? (
+                <p className="muted" style={{ whiteSpace: 'pre-line' }}>
+                  {confirmState.message}
+                </p>
+              ) : null}
+              <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
+                <Button
+                  title="Cancel"
+                  variant="ghost"
+                  block
+                  onClick={() => closeConfirm(false)}
+                />
+                <Button
+                  title="Confirm"
+                  variant={confirmState.danger ? 'danger' : 'primary'}
+                  block
+                  onClick={() => closeConfirm(true)}
+                />
+              </div>
+            </div>
+          </div>
+        )
       ) : null}
     </Ctx.Provider>
   );

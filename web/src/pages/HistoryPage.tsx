@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-
 import { useNavigate } from 'react-router-dom';
-
+import { Capacitor } from '@capacitor/core';
 import { useAuth } from '../context/AuthContext';
 
 import { useSettings } from '../context/SettingsContext';
@@ -196,19 +195,21 @@ export function HistoryPage() {
   const hasDateFilter = !!filterDate;
   return (
     <div>
-      <div className="row spread" style={{ marginBottom: 16 }}>
-        <h1 style={{ margin: 0 }}>Bill History</h1>
-        {bills.some(b => isDeletable(b.created_at)) ? (
-          <Button title="Delete recent (< 7d)" variant="danger" small onClick={removeAll} />
-        ) : null}
-      </div>
-      <div className="row gap-sm" style={{ marginBottom: 16, alignItems: 'center' }}>
+      {(!Capacitor.isNativePlatform() || bills.some(b => isDeletable(b.created_at))) ? (
+        <div className="row spread" style={{ marginBottom: 14 }}>
+          {!Capacitor.isNativePlatform() ? <h1 style={{ margin: 0 }}>Bill History</h1> : <span />}
+          {bills.some(b => isDeletable(b.created_at)) ? (
+            <Button title="Delete recent (< 7d)" variant="danger" small onClick={removeAll} />
+          ) : null}
+        </div>
+      ) : null}
+      <div className="row gap-sm" style={{ marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
         <input
           className="input"
           value={query}
           onChange={e => setQuery(e.target.value)}
           placeholder="Search by customer name…"
-          style={{ flex: 1, margin: 0 }}
+          style={{ flex: 1, minWidth: 190, margin: 0 }}
         />
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 13, color: 'var(--text-secondary, #94a3b8)', whiteSpace: 'nowrap' }}>
