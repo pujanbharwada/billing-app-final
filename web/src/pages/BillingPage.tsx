@@ -14,12 +14,13 @@ import { Button, Card, Spinner } from '../components/UI';
 import { Autocomplete } from '../components/Autocomplete';
 
 import {
+  listCustomers,
   searchCustomers,
   findCustomerByName,
   findOrCreateCustomer,
 } from '../services/customerService';
 
-import { searchItems, findOrCreateItem } from '../services/itemService';
+import { listItems, searchItems, findOrCreateItem } from '../services/itemService';
 
 import {
   createBill,
@@ -33,6 +34,10 @@ import type { Customer, Item } from '../types/models';
 import { validateBill } from '../utils/validation';
 
 import { formatCurrency, toNumber } from '../utils/format';
+
+import { VoiceBillModal } from '../components/VoiceBillModal';
+
+import type { ParsedVoiceBill } from '../utils/voiceBillParser';
 
 type Row = {
   key: string;
@@ -113,6 +118,12 @@ export function BillingPage() {
   const [loading, setLoading] = useState(false);
 
   const [saving, setSaving] = useState(false);
+
+  const [voiceOpen, setVoiceOpen] = useState(false);
+
+  const [voiceCatalog, setVoiceCatalog] = useState<Item[]>([]);
+
+  const [voiceCustomers, setVoiceCustomers] = useState<Customer[]>([]);
 
   const resetForm = useCallback(async () => {
     setEditingBillId(null);
@@ -204,6 +215,53 @@ export function BillingPage() {
 
   const removeRow = (key: string) =>
     setRows(prev => (prev.length > 1 ? prev.filter(r => r.key !== key) : prev));
+
+  async function openVoiceModal() {
+    setVoiceOpen(true);
+    try {
+      const [items, customers] = await Promise.all([
+        listItems(user?.id),
+        listCustomers(),
+      ]);
+      setVoiceCatalog(items);
+      setVoiceCustomers(customers);
+    } catch {
+    }
+  }
+
+  function handleApplyVoice(parsed: ParsedVoiceBill) {
+    if (parsed.customerName) {
+      setCustomerName(parsed.customerName);
+      setSelectedCustomer(parsed.matchedCustomer);
+    }
+    if (parsed.discountPct) {
+      setBillDiscount(parsed.discountPct);
+    }
+    if (parsed.tableNo && store.billExtras.includes('table_no')) {
+      setTableNo(parsed.tableNo);
+    }
+    if (parsed.items.length) {
+      const mapped: Row[] = parsed.items.map(it => ({
+        key: newKey(),
+        item_id: it.item_id,
+        item_name: it.item_name,
+        qty: it.qty,
+        rate: it.rate,
+        discount: '',
+        meta: {},
+      }));
+      setRows(prev => {
+        const filled = prev.filter(
+          r => r.item_name.trim() || r.qty.trim() || r.rate.trim(),
+        );
+        return [...filled, ...mapped];
+      });
+    }
+    const parts: string[] = [];
+    if (parsed.items.length) parts.push(`${parsed.items.length} item(s)`);
+    if (parsed.customerName) parts.push(`customer ${parsed.customerName}`);
+    if (parts.length) toast(`Added ${parts.join(' and ')} via voice`, 'success');
+  }
 
   const lineTotal = (r: Row) => {
 
@@ -389,7 +447,14 @@ export function BillingPage() {
           <div className="muted">
             Bill #: <strong style={{ color: 'var(--text)' }}>{billNumber}</strong>
           </div>
-          <span className="badge badge-primary">{store.label}</span>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <span className="badge badge-primary">{store.label}</span>
+            <Button
+              title="🎙️ Voice Bill"
+              small
+              onClick={openVoiceModal}
+            />
+          </div>
         </div>
       </Card>
       {}
@@ -514,7 +579,15 @@ export function BillingPage() {
           ) : null}
         </>
       )}
-      <h3 style={{ marginBottom: 10 }}>Items</h3>
+      <div className="row spread" style={{ marginBottom: 10 }}>
+        <h3 style={{ margin: 0 }}>Items</h3>
+        <Button
+          title="🎙️ Speak items"
+          variant="ghost"
+          small
+          onClick={openVoiceModal}
+        />
+      </div>
       {rows.map((row, index) => {
 
         const expiry = row.meta.expiry_date;
@@ -743,13 +816,24 @@ export function BillingPage() {
                 {formatCurrency(grandTotal)}
               </div>
             </div>
-            <div style={{ minWidth: 165 }}>
-              <Button
-                title={editingBillId ? 'Update Bill' : 'Generate Bill'}
-                block
-                loading={saving}
-                onClick={handleSubmit}
-              />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                onClick={openVoiceModal}
+                className="voice-thumb-btn"
+                title="Voice Bill"
+                aria-label="Voice Bill"
+              >
+                🎙️
+              </button>
+              <div style={{ minWidth: 150 }}>
+                <Button
+                  title={editingBillId ? 'Update Bill' : 'Generate Bill'}
+                  block
+                  loading={saving}
+                  onClick={handleSubmit}
+                />
+              </div>
             </div>
           </div>
         ) : (
@@ -761,6 +845,14 @@ export function BillingPage() {
           />
         )}
       </div>
+      <VoiceBillModal
+        open={voiceOpen}
+        onClose={() => setVoiceOpen(false)}
+        catalog={voiceCatalog}
+        customers={voiceCustomers}
+        showTableOption={store.billExtras.includes('table_no')}
+        onApply={handleApplyVoice}
+      />
     </div>
   );
 }
